@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "claude-ban-guard"
+version = "1.4.0"
+description = "Read-only local account health, quota hygiene & anomaly auditor for Claude Desktop, Claude Code CLI, and Magpie gateways."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+authors = [
+  { name = "NODERA", email = "hello@usenodera.com" },
+]
+keywords = [
+  "claude",
+  "claude-code",
+  "claude-desktop",
+  "magpie",
+  "diagnostics",
+  "usage-audit",
+  "developer-tools",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Operating System :: Microsoft :: Windows",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Utilities",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://usenodera.com/en/claude-check"
+"Web Audit (IP + Behavior)" = "https://usenodera.com/en/claude-check"
+"Community Risk Radar" = "https://usenodera.com/en/claude-radar"
+Repository = "https://codeberg.org/usenodera/claude-ban-guard"
+Issues = "https://codeberg.org/usenodera/claude-ban-guard/issues"
+
+[project.scripts]
+claude-ban-guard = "claude_ban_guard.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/claude_ban_guard"]
