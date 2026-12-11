@@ -43,8 +43,8 @@ dependencies = []
 Homepage = "https://usenodera.com/en/claude-check"
 "Web Audit (IP + Behavior)" = "https://usenodera.com/en/claude-check"
 "Community Risk Radar" = "https://usenodera.com/en/claude-radar"
-Repository = "https://codeberg.org/usenodera/claude-ban-guard"
-Issues = "https://codeberg.org/usenodera/claude-ban-guard/issues"
+Repository = "https://github.com/usenodera/claude-ban-guard"
+Issues = "https://github.com/usenodera/claude-ban-guard/issues"
 
 [project.scripts]
 claude-ban-guard = "claude_ban_guard.cli:main"
