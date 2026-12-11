@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 TARGET = ROOT / "src" / "claude_ban_guard" / "cli.py"
 PYPROJECT = ROOT / "pyproject.toml"
 INIT_FILE = ROOT / "src" / "claude_ban_guard" / "__init__.py"
-URL = "https://usenodera.com/api/diagnostics/behavior-cli?lang=en"
+URL = "https://usenodera.com/api/diagnostics/behavior-cli"
 
 
 def main() -> int:

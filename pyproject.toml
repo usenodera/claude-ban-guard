@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "claude-ban-guard"
 version = "1.4.0"
-description = "Read-only local account health, quota hygiene & anomaly auditor for Claude Desktop, Claude Code CLI, and Magpie gateways."
+description = "零依赖只读 Claude 防封与账号健康自检工具（支持 Claude Desktop / Claude Code 多目录 / Magpie 转发）| Read-only Claude account health & usage hygiene auditor."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.9"
@@ -40,9 +40,10 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Homepage = "https://usenodera.com/en/claude-check"
-"Web Audit (IP + Behavior)" = "https://usenodera.com/en/claude-check"
-"Community Risk Radar" = "https://usenodera.com/en/claude-radar"
+Homepage = "https://usenodera.com/zh/claude-check"
+"在线 IP + 行为体检" = "https://usenodera.com/zh/claude-check"
+"社区实时风控雷达" = "https://usenodera.com/zh/claude-radar"
+"源码 & SHA-256 审计" = "https://usenodera.com/zh/open-source"
 Repository = "https://github.com/usenodera/claude-ban-guard"
 Issues = "https://github.com/usenodera/claude-ban-guard/issues"
 

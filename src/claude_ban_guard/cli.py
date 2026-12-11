@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any
 
 SITE_BASE = "https://usenodera.com"
-DEFAULT_LANG = "en"
+DEFAULT_LANG = "zh"
 CLI_VERSION = "1.4"
 GUARD_HOME = Path.home() / ".nodera-ban-guard"
 LAUNCH_LABEL = "com.nodera.ban-guard"
