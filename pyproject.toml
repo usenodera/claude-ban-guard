@@ -16,9 +16,15 @@ keywords = [
   "claude",
   "claude-code",
   "claude-desktop",
+  "anthropic",
+  "anti-ban",
   "magpie",
+  "quota",
+  "rate-limit",
   "diagnostics",
   "usage-audit",
+  "cli",
+  "privacy",
   "developer-tools",
 ]
 classifiers = [

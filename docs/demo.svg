@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="450" viewBox="0 0 820 450" role="img" aria-label="claude-ban-guard terminal audit demo">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#071214"/>
+      <stop offset="100%" stop-color="#0b1a1d"/>
+    </linearGradient>
+    <style>
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "PingFang SC", "Microsoft YaHei", monospace; }
+      .ink { fill: #e6f0eb; }
+      .muted { fill: #7f968e; }
+      .track { fill: #1c2e2c; }
+      .cyan { fill: #67e8f9; }
+      .mint { fill: #a4f6c3; }
+      .amber { fill: #fbbf24; }
+      .rose { fill: #fb7185; }
+      .green { fill: #34d399; }
+      .bold { font-weight: 700; }
+    </style>
+  </defs>
+
+  <!-- Window frame -->
+  <rect x="2" y="2" width="816" height="446" rx="14" fill="url(#bg)" stroke="#1e3633" stroke-width="1.5"/>
+  <!-- Titlebar -->
+  <rect x="2" y="2" width="816" height="36" rx="14" fill="#0d1e21"/>
+  <rect x="2" y="24" width="816" height="14" fill="#0d1e21"/>
+  <circle cx="24" cy="20" r="5.5" fill="#fb7185" opacity="0.85"/>
+  <circle cx="42" cy="20" r="5.5" fill="#fbbf24" opacity="0.85"/>
+  <circle cx="60" cy="20" r="5.5" fill="#34d399" opacity="0.85"/>
+  <text x="410" y="24" text-anchor="middle" class="mono muted" font-size="12">claude-ban-guard v1.6 · pure Python stdlib · read-only</text>
+
+  <!-- Command line -->
+  <text x="28" y="64" class="mono" font-size="13">
+    <tspan class="mint">$</tspan>
+    <tspan class="ink"> curl -fsSL "https://usenodera.com/api/diagnostics/behavior-cli" | python3 - --local-only</tspan>
+  </text>
+
+  <!-- Brand & env header -->
+  <text x="28" y="96" class="mono ink bold" font-size="14">NODERA · Claude 防封体检</text>
+  <text x="792" y="96" text-anchor="end" class="mono muted" font-size="13">macOS · 终端×2 + Magpie</text>
+  <line x1="28" y1="108" x2="792" y2="108" stroke="#223836" stroke-width="1"/>
+
+  <!-- Verdict badge -->
+  <rect x="28" y="122" width="66" height="24" rx="5" fill="#fb7185"/>
+  <text x="61" y="139" text-anchor="middle" class="mono bold" fill="#071214" font-size="13">高危</text>
+  <text x="108" y="140" class="mono rose bold" font-size="20">78</text>
+  <text x="135" y="140" class="mono muted" font-size="14">/100</text>
+  <text x="184" y="140" class="mono ink bold" font-size="14">建议立刻处理（2 秒完成扫描）</text>
+
+  <!-- 5 Pillar bars -->
+  <g transform="translate(28, 166)" class="mono" font-size="13">
+    <!-- Row 1 -->
+    <text x="0" y="12" class="ink bold">同机多号</text>
+    <rect x="92" y="2" width="240" height="11" rx="5" class="track"/>
+    <rect x="92" y="2" width="149" height="11" rx="5" fill="#fb7185"/>
+    <text x="348" y="12" class="rose bold">62</text>
+
+    <!-- Row 2 -->
+    <text x="0" y="36" class="ink bold">作息节奏</text>
+    <rect x="92" y="26" width="240" height="11" rx="5" class="track"/>
+    <rect x="92" y="26" width="82" height="11" rx="5" fill="#fb7185"/>
+    <text x="348" y="36" class="rose bold">34</text>
+
+    <!-- Row 3 -->
+    <text x="0" y="60" class="ink bold">用量消耗</text>
+    <rect x="92" y="50" width="240" height="11" rx="5" class="track"/>
+    <rect x="92" y="50" width="38" height="11" rx="5" fill="#fbbf24"/>
+    <text x="348" y="60" class="amber bold">16</text>
+
+    <!-- Row 4 -->
+    <text x="0" y="84" class="ink bold">并发扇出</text>
+    <rect x="92" y="74" width="240" height="11" rx="5" class="track"/>
+    <rect x="92" y="74" width="38" height="11" rx="5" fill="#fbbf24"/>
+    <text x="348" y="84" class="amber bold">16</text>
+
+    <!-- Row 5 -->
+    <text x="0" y="108" class="muted">报错限流</text>
+    <rect x="92" y="98" width="240" height="11" rx="5" class="track"/>
+    <rect x="92" y="98" width="19" height="11" rx="5" fill="#fbbf24"/>
+    <text x="348" y="108" class="amber bold">8</text>
+
+    <!-- Right-side compact summary box -->
+    <rect x="404" y="0" width="360" height="112" rx="9" fill="#0d1e21" stroke="#1d3532"/>
+    <text x="420" y="24" class="muted" font-size="12">7 天数据来源（纯本地计数）</text>
+    <text x="420" y="48" class="ink" font-size="12">终端 48（2 个配置目录）· Magpie 142</text>
+    <text x="420" y="72" class="ink" font-size="12">账号年龄 2 天 · 24h API 请求 620 次</text>
+    <text x="420" y="96" class="amber" font-size="12">代理链路：TUN + 24h 异常断连 4 次</text>
+  </g>
+
+  <!-- Top 3 Findings -->
+  <g transform="translate(28, 304)" class="mono" font-size="13">
+    <circle cx="5" cy="8" r="4" fill="#fb7185"/>
+    <text x="18" y="12" class="ink bold">终端撞限流后立刻换目录接力 2 次</text>
+    <text x="764" y="12" text-anchor="end" class="rose bold">+20</text>
+    <text x="18" y="30" class="muted" font-size="12">→ 停止多目录接力，等 5h 窗口自然恢复</text>
+
+    <circle cx="5" cy="52" r="4" fill="#fb7185"/>
+    <text x="18" y="56" class="ink bold">仅 2 天的新号就拉满高强度调用</text>
+    <text x="764" y="56" text-anchor="end" class="rose bold">+18</text>
+    <text x="18" y="74" class="muted" font-size="12">→ 新号前 7 天并发≤1，先温和养号</text>
+
+    <circle cx="5" cy="96" r="4" fill="#fbbf24"/>
+    <text x="18" y="100" class="ink bold">环境里残留旧 API Key（静默覆盖 OAuth）</text>
+    <text x="764" y="100" text-anchor="end" class="amber bold">配置提醒</text>
+    <text x="18" y="118" class="cyan" font-size="12">→ unset ANTHROPIC_API_KEY</text>
+  </g>
+
+  <!-- Footer -->
+  <line x1="28" y1="432" x2="792" y2="432" stroke="#223836" stroke-width="1"/>
+  <text x="28" y="444" class="mono mint" font-size="11.5">离线模式 · 未上传任何数据 · 仅本地统计 · 绝不读聊天正文 / Cookie / API Key / OAuth Token</text>
+</svg>
