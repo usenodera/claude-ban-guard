@@ -4,7 +4,7 @@
 
 <p align="left">
   <a href="https://github.com/usenodera/claude-ban-guard/stargazers"><img src="https://img.shields.io/github/stars/usenodera/claude-ban-guard?style=flat-square&logo=github&color=a4f6c3" alt="GitHub Stars" /></a>
-  <a href="https://github.com/usenodera/claude-ban-guard/releases"><img src="https://img.shields.io/badge/version-v1.6.0-67e8f9?style=flat-square" alt="Version v1.6.0" /></a>
+  <a href="https://pypi.org/project/claude-ban-guard/"><img src="https://img.shields.io/pypi/v/claude-ban-guard?style=flat-square&logo=pypi&color=67e8f9" alt="PyPI" /></a>
   <a href="https://github.com/usenodera/claude-ban-guard/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/usenodera/claude-ban-guard/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <img src="https://img.shields.io/badge/python-3.9%2B%20stdlib%20only-34d399?style=flat-square" alt="Python 3.9+ stdlib only" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License" /></a>
@@ -44,7 +44,17 @@
 
 ## 快速开始（macOS / Linux / Windows 通用）
 
-### 方式一：一行命令直接跑（系统自带 Python 3，推荐）
+### 方式一：PyPI 一键运行（`uvx` / `pip`，支持 OIDC 签名溯源）
+```bash
+# 无需安装，uvx 一行离线运行
+uvx claude-ban-guard --local-only
+
+# 或 pip 安装后全局调用
+pip install claude-ban-guard
+claude-ban-guard --local-only
+```
+
+### 方式二：系统自带 Python 3 零安装直跑
 ```bash
 # 纯离线本地体检（不上传任何数据）
 curl -fsSL "https://usenodera.com/api/diagnostics/behavior-cli" | python3 - --local-only
@@ -58,7 +68,7 @@ Windows PowerShell：
 iwr -useb "https://usenodera.com/api/diagnostics/behavior-cli" | python - --local-only
 ```
 
-### 方式二：克隆本仓库本地运行（100% 离线可审计）
+### 方式三：克隆本仓库本地运行（100% 离线可审计）
 ```bash
 git clone https://github.com/usenodera/claude-ban-guard.git
 cd claude-ban-guard

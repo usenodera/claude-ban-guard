@@ -4,7 +4,7 @@
 
 <p align="left">
   <a href="https://github.com/usenodera/claude-ban-guard/stargazers"><img src="https://img.shields.io/github/stars/usenodera/claude-ban-guard?style=flat-square&logo=github&color=a4f6c3" alt="GitHub Stars" /></a>
-  <a href="https://github.com/usenodera/claude-ban-guard/releases"><img src="https://img.shields.io/badge/version-v1.6.0-67e8f9?style=flat-square" alt="Version v1.6.0" /></a>
+  <a href="https://pypi.org/project/claude-ban-guard/"><img src="https://img.shields.io/pypi/v/claude-ban-guard?style=flat-square&logo=pypi&color=67e8f9" alt="PyPI" /></a>
   <a href="https://github.com/usenodera/claude-ban-guard/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/usenodera/claude-ban-guard/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <img src="https://img.shields.io/badge/python-3.9%2B%20stdlib%20only-34d399?style=flat-square" alt="Python 3.9+ stdlib only" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License" /></a>
@@ -43,7 +43,13 @@ Paying Claude Pro / Max / Ultra developers frequently hit unexpected lockouts, 4
 ## Quick Start (macOS / Linux / Windows)
 
 ```bash
-# 100% offline local audit (English)
+# Instant run via uvx (PyPI with OIDC attestations)
+uvx claude-ban-guard --lang en --local-only
+
+# Or install via pip
+pip install claude-ban-guard && claude-ban-guard --lang en --local-only
+
+# Or zero-install with system Python 3
 curl -fsSL "https://usenodera.com/api/diagnostics/behavior-cli?lang=en" | python3 - --local-only
 
 # With interactive web report (What-If fix simulator)
