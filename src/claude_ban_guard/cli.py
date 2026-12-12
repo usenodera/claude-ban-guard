@@ -21,6 +21,7 @@ import ipaddress
 import json
 import math
 import os
+import platform as _plat_mod
 import re
 import select
 import shutil
@@ -37,12 +38,12 @@ from typing import Any
 
 SITE_BASE = "https://usenodera.com"
 DEFAULT_LANG = "zh"
-CLI_VERSION = "1.5"
+CLI_VERSION = "1.6"
 GUARD_HOME = Path.home() / ".nodera-ban-guard"
 LAUNCH_LABEL = "com.nodera.ban-guard"
 
 # Short zh/en copy shared with the web report (src/lib/diagnostics/behavior-report.ts).
-SHORT_COPY: dict[str, Any] = json.loads("{\"signals\":{\"desktop_multi_account_device\":{\"head\":[\"同机绑定 {accounts} 个号（{orgs} 个组织）\",\"{accounts} accounts on one device ({orgs} orgs)\"],\"act\":[\"一机一号，换号前先清缓存\",\"One account per device; clear cache first\"],\"label\":[\"同机多号\",\"Multi-account device\"]},\"quota_hopping_account_switch\":{\"head\":[\"额度顶满后同机切号 {hops} 次\",\"Switched accounts at quota cap ({hops}×)\"],\"act\":[\"停止接力换号，等额度自然冷却\",\"Stop hopping; wait for the window to reset\"],\"label\":[\"顶满切号\",\"Quota hopping\"]},\"magpie_multi_account_gateway\":{\"head\":[\"Magpie 网关挂载 {mgAccounts} 个号\",\"{mgAccounts} Claude accounts in Magpie\"],\"act\":[\"拆成一机一号，避免同 IP 池化\",\"Isolate 1 account per IP/machine\"],\"label\":[\"网关多号\",\"Gateway multi-acct\"]},\"magpie_failover_hopping\":{\"head\":[\"Magpie 限流后自动切号 {mgHops} 次\",\"Magpie auto-failover {mgHops}× on limit\"],\"act\":[\"关闭多号自动故障转移\",\"Disable multi-account failover\"],\"label\":[\"转发自动切号\",\"Gateway failover\"]},\"magpie_shared_relay\":{\"head\":[\"Magpie 转发被 {mgCallers} 个调用方共享\",\"{mgCallers} callers sharing Claude relay\"],\"act\":[\"停止多人/多端共用同一订阅号\",\"Stop sharing one subscription\"],\"label\":[\"多端共享转发\",\"Shared relay\"]},\"quota_wall_7d\":{\"head\":[\"周额度用到 {pct7d}%\",\"Weekly quota at {pct7d}%\"],\"act\":[\"常规任务切到 Sonnet\",\"Route routine work to Sonnet\"],\"label\":[\"周额度见顶\",\"Weekly cap\"]},\"quota_wall_5h_hit\":{\"head\":[\"5 小时额度用到 {pct5h}%\",\"5h quota at {pct5h}%\"],\"act\":[\"等窗口恢复，别重试别换号\",\"Wait for reset; no retries, no hopping\"],\"label\":[\"5h 额度顶满\",\"5h cap hit\"]},\"cron_cadence_detected\":{\"head\":[\"调用间隔像定时脚本\",\"Calls look like a cron job\"],\"act\":[\"定时任务改用 API Key\",\"Move scheduled jobs to an API key\"],\"label\":[\"定时脚本\",\"Cron cadence\"]},\"regular_interval_cadence\":{\"head\":[\"调用间隔过于规律\",\"Call spacing is too regular\"],\"act\":[\"关掉自动唤醒 / 轮询脚本\",\"Disable auto-resume / polling scripts\"],\"label\":[\"节奏过规律\",\"Too regular\"]},\"no_sleep_gap\":{\"head\":[\"24h 最长静默仅 {gap}h\",\"Longest quiet gap only {gap}h\"],\"act\":[\"每天留 6 小时以上静默\",\"Keep a 6h+ quiet window daily\"],\"label\":[\"没有睡眠窗口\",\"No sleep gap\"]},\"short_sleep_gap\":{\"head\":[\"24h 最长静默仅 {gap}h\",\"Longest quiet gap only {gap}h\"],\"act\":[\"减少凌晨无人值守任务\",\"Cut unattended overnight runs\"],\"label\":[\"静默偏短\",\"Short sleep gap\"]},\"cadence_24x7\":{\"head\":[\"24h 内 {hours} 个小时都在用\",\"Active {hours} of 24 hours\"],\"act\":[\"暂停夜间和后台任务\",\"Pause overnight & background jobs\"],\"label\":[\"全天在线\",\"24/7 pattern\"]},\"overnight_heavy\":{\"head\":[\"凌晨 1–7 点调用 {overnight} 次\",\"{overnight} runs between 1–7am\"],\"act\":[\"夜间任务改用 API Key\",\"Move night jobs to an API key\"],\"label\":[\"凌晨高频\",\"Overnight burst\"]},\"parallel_concurrency_high\":{\"head\":[\"峰值 {conc} 个会话并行\",\"{conc} sessions in parallel\"],\"act\":[\"并发控制在 1–2 个\",\"Keep to 1–2 parallel sessions\"],\"label\":[\"高并发\",\"High concurrency\"]},\"subagent_fanout_high\":{\"head\":[\"24h 扇出 {subagents} 个子代理\",\"{subagents} subagents in 24h\"],\"act\":[\"限制子代理数，常用 /compact\",\"Cap subagents; /compact often\"],\"label\":[\"子代理扇出\",\"Subagent fan-out\"]},\"runs_24h_high\":{\"head\":[\"24h 会话 {runs24} 次\",\"{runs24} sessions in 24h\"],\"act\":[\"放慢节奏，新号先养两周\",\"Slow down; warm new accounts 2 weeks\"],\"label\":[\"会话过多\",\"High volume\"]},\"runs_5h_high\":{\"head\":[\"5h 内会话 {runs5} 次\",\"{runs5} sessions in 5h\"],\"act\":[\"先暂停 1–2 小时\",\"Pause for 1–2 hours\"],\"label\":[\"短时突刺\",\"5h burst\"]},\"output_tokens_high\":{\"head\":[\"24h 输出 {out24} token\",\"{out24} output tokens in 24h\"],\"act\":[\"常规修改交给 Sonnet\",\"Use Sonnet for routine edits\"],\"label\":[\"输出量大\",\"Heavy output\"]},\"uncached_input_high\":{\"head\":[\"24h 未缓存输入 {uncached24} token\",\"{uncached24} uncached input tokens\"],\"act\":[\"复用会话，多用 /compact\",\"Reuse sessions; run /compact\"],\"label\":[\"未缓存输入高\",\"Uncached input\"]},\"context_bloat\":{\"head\":[\"{bloat} 个会话上下文超 3M\",\"{bloat} sessions over 3M context\"],\"act\":[\"定期 /compact 或 /clear\",\"Run /compact or /clear\"],\"label\":[\"上下文膨胀\",\"Context bloat\"]},\"opus_burst_high\":{\"head\":[\"24h Opus 调用 {opus} 次\",\"{opus} Opus sessions in 24h\"],\"act\":[\"日常任务切回 Sonnet\",\"Switch everyday work to Sonnet\"],\"label\":[\"Opus 集中\",\"Opus burst\"]},\"runaway_retry_loop\":{\"head\":[\"30 分钟内连续失败 {fail30} 次\",\"{fail30} failures within 30 min\"],\"act\":[\"立刻停掉报错的脚本 / Agent\",\"Kill the failing script / agent now\"],\"label\":[\"失控重试\",\"Retry loop\"]},\"safety_refusal_streak\":{\"head\":[\"24h 触发安全拦截 {refusals} 次\",\"{refusals} safety refusals in 24h\"],\"act\":[\"停发被拦提示词，别换措辞硬试\",\"Stop retrying flagged prompts\"],\"label\":[\"安全拦截\",\"Safety refusals\"]},\"rate_limit_burst\":{\"head\":[\"24h 撞 429 限流 {ratelimits} 次\",\"{ratelimits} rate-limit (429) hits\"],\"act\":[\"撞 429 立刻停手等恢复\",\"Back off right after a 429\"],\"label\":[\"频繁限流\",\"Rate limited\"]},\"repeated_auth_errors\":{\"head\":[\"24h 认证失败 {auth} 次\",\"{auth} auth failures (401/403)\"],\"act\":[\"先 unset ANTHROPIC_API_KEY\",\"Run unset ANTHROPIC_API_KEY first\"],\"label\":[\"认证失败\",\"Auth failures\"]},\"stale_api_key_env\":{\"head\":[\"环境里残留旧 API Key\",\"Stale API key in your shell\"],\"act\":[\"unset ANTHROPIC_API_KEY\",\"unset ANTHROPIC_API_KEY\"],\"label\":[\"残留旧 Key\",\"Stale API key\"]},\"telemetry_disabled_env\":{\"head\":[\"客户端遥测被关闭\",\"Client telemetry disabled\"],\"act\":[\"恢复默认遥测设置\",\"Restore default telemetry\"],\"label\":[\"遥测已关\",\"Telemetry off\"]},\"country_hop\":{\"head\":[\"出口国家发生跳变\",\"Exit country changed\"],\"act\":[\"固定一个出口国家\",\"Stick to one exit country\"],\"label\":[\"出口跳国\",\"Country hop\"]},\"ban\":{\"head\":[\"检测到封禁 / 停用报错\",\"Ban / disabled error detected\"],\"act\":[\"先排查旧 Key，再去官网申诉\",\"Rule out a stale key, then appeal\"],\"label\":[\"封禁报错\",\"Ban error\"]},\"multi_profile_cli\":{\"head\":[\"同机 {profiles} 个终端配置目录轮换使用\",\"{profiles} Claude Code profiles on one machine\"],\"act\":[\"固定一个主号，停用其余目录\",\"Keep one main profile; retire the rest\"],\"label\":[\"多配置目录\",\"Multi-profile\"]},\"oauth_token_revoked\":{\"head\":[\"24h 登录凭证被吊销 {revoked} 次\",\"OAuth token revoked {revoked}× in 24h\"],\"act\":[\"重新登录；反复吊销先停自动化\",\"Re-login; if it repeats, stop automation\"],\"label\":[\"登录被吊销\",\"Token revoked\"]},\"third_party_extra_usage\":{\"head\":[\"被识别为第三方客户端，改扣额外用量\",\"Flagged as third-party; billed to extra\"],\"act\":[\"换回官方客户端或改用 API Key\",\"Use the official client or an API key\"],\"label\":[\"第三方计费\",\"Third-party billing\"]},\"magpie_account_pressure\":{\"head\":[\"Magpie 撞 429 后立刻切号 {mgInstant} 次\",\"Magpie switched right after 429 ({mgInstant}×)\"],\"act\":[\"撞 429 后先冷却，别立刻换号\",\"Cool down after 429; don't switch at once\"],\"label\":[\"撞限流即切号\",\"Instant failover\"]},\"oauth_token_conflict\":{\"head\":[\"订阅登录与 API Key 同时设置\",\"OAuth token and API key both set\"],\"act\":[\"unset ANTHROPIC_API_KEY\",\"unset ANTHROPIC_API_KEY\"],\"label\":[\"登录方式冲突\",\"Auth conflict\"]},\"third_party_relay_base_url\":{\"head\":[\"Claude Code 走第三方中转地址\",\"Claude Code routed via a third-party relay\"],\"act\":[\"改回官方地址，勿用共享中转\",\"Point back to the official API\"],\"label\":[\"第三方中转\",\"Third-party relay\"]},\"local_gateway_base_url\":{\"head\":[\"Claude Code 经本机网关转发\",\"Claude Code routed via a local gateway\"],\"act\":[\"网关只挂一个号，不对外共享\",\"Keep the gateway single-account, private\"],\"label\":[\"本机网关\",\"Local gateway\"]},\"relay_env_override\":{\"head\":[\"终端环境变量改写了接口地址\",\"Shell env overrides the Claude endpoint\"],\"act\":[\"不用中转就删掉这两个变量\",\"Unset them unless you mean to relay\"],\"label\":[\"环境变量改路由\",\"Env override\"]},\"account_pool_proxy\":{\"head\":[\"本机装有订阅号池转发工具\",\"Account-pool relay tool installed\"],\"act\":[\"号池最易连坐，建议停用\",\"Pools chain-ban; retire it\"],\"label\":[\"号池转发\",\"Account pool\"]},\"config_switcher_detected\":{\"head\":[\"装有账号 / 接口切换工具\",\"Account / provider switcher installed\"],\"act\":[\"别在同一台机器上频繁切号\",\"Don't rotate accounts on one machine\"],\"label\":[\"切号工具\",\"Switcher\"]},\"billing_credit_low\":{\"head\":[\"余额 / 额外用量不足 {billing} 次（非封号）\",\"{billing} billing / credit errors (not a ban)\"],\"act\":[\"去账单页充值或开额外用量\",\"Top up or enable extra usage\"],\"label\":[\"余额不足\",\"Low credit\"]},\"oauth_session_expired\":{\"head\":[\"登录已过期（非封号）\",\"Login session expired (not a ban)\"],\"act\":[\"重新登录即可，别急着换号\",\"Log in again; don't switch accounts\"],\"label\":[\"登录过期\",\"Login expired\"]}},\"aliases\":{\"quota_wall_7d_high\":\"quota_wall_7d\",\"quota_wall_7d_warn\":\"quota_wall_7d\",\"cadence_wide\":\"cadence_24x7\",\"overnight_active\":\"overnight_heavy\",\"parallel_concurrency_warn\":\"parallel_concurrency_high\",\"high_concurrency\":\"parallel_concurrency_high\",\"high_subagent_fanout\":\"subagent_fanout_high\",\"runs_24h_warn\":\"runs_24h_high\",\"runs_5h_warn\":\"runs_5h_high\",\"output_tokens_warn\":\"output_tokens_high\",\"uncached_input_warn\":\"uncached_input_high\",\"retry_failure_cluster\":\"runaway_retry_loop\",\"safety_refusal_hit\":\"safety_refusal_streak\",\"rate_limit_friction\":\"rate_limit_burst\",\"rate_limit_errors\":\"rate_limit_burst\",\"auth_errors\":\"repeated_auth_errors\",\"stale_anthropic_api_key\":\"stale_api_key_env\",\"cron_cadence\":\"cron_cadence_detected\",\"country_hop_detected\":\"country_hop\",\"multi_profile_cli_warn\":\"multi_profile_cli\",\"oauth_revoked\":\"oauth_token_revoked\",\"third_party_relay\":\"third_party_relay_base_url\",\"local_gateway\":\"local_gateway_base_url\",\"billing_error\":\"billing_credit_low\",\"oauth_expired\":\"oauth_session_expired\"},\"pillars\":[[\"identity_network\",\"同机多号\",\"Multi-account\"],[\"cadence_humanity\",\"作息节奏\",\"Sleep cadence\"],[\"volume_burn\",\"用量消耗\",\"Usage volume\"],[\"concurrency_automation\",\"并发扇出\",\"Concurrency\"],[\"friction_safety\",\"报错限流\",\"Errors & limits\"]],\"tiers\":{\"low\":{\"zh\":\"低风险\",\"en\":\"Low risk\",\"verdictZh\":\"状态健康\",\"verdictEn\":\"Looks healthy\"},\"medium\":{\"zh\":\"中风险\",\"en\":\"Medium risk\",\"verdictZh\":\"建议留意\",\"verdictEn\":\"Worth a look\"},\"high\":{\"zh\":\"高危\",\"en\":\"High risk\",\"verdictZh\":\"建议立刻处理\",\"verdictEn\":\"Fix this now\"},\"critical\":{\"zh\":\"极危\",\"en\":\"Critical\",\"verdictZh\":\"立刻停用自动化\",\"verdictEn\":\"Stop all automation now\"}}}")
+SHORT_COPY: dict[str, Any] = json.loads("{\"signals\":{\"desktop_multi_account_device\":{\"head\":[\"同机绑定 {accounts} 个号（{orgs} 个组织）\",\"{accounts} accounts on one device ({orgs} orgs)\"],\"act\":[\"一机一号，换号前先清缓存\",\"One account per device; clear cache first\"],\"label\":[\"同机多号\",\"Multi-account device\"]},\"quota_hopping_account_switch\":{\"head\":[\"额度顶满后同机切号 {hops} 次\",\"Switched accounts at quota cap ({hops}×)\"],\"act\":[\"停止接力换号，等额度自然冷却\",\"Stop hopping; wait for the window to reset\"],\"label\":[\"顶满切号\",\"Quota hopping\"]},\"magpie_multi_account_gateway\":{\"head\":[\"Magpie 网关挂载 {mgAccounts} 个号\",\"{mgAccounts} Claude accounts in Magpie\"],\"act\":[\"拆成一机一号，避免同 IP 池化\",\"Isolate 1 account per IP/machine\"],\"label\":[\"网关多号\",\"Gateway multi-acct\"]},\"magpie_failover_hopping\":{\"head\":[\"Magpie 限流后自动切号 {mgHops} 次\",\"Magpie auto-failover {mgHops}× on limit\"],\"act\":[\"关闭多号自动故障转移\",\"Disable multi-account failover\"],\"label\":[\"转发自动切号\",\"Gateway failover\"]},\"magpie_shared_relay\":{\"head\":[\"Magpie 转发被 {mgCallers} 个调用方共享\",\"{mgCallers} callers sharing Claude relay\"],\"act\":[\"停止多人/多端共用同一订阅号\",\"Stop sharing one subscription\"],\"label\":[\"多端共享转发\",\"Shared relay\"]},\"quota_wall_7d\":{\"head\":[\"周额度用到 {pct7d}%\",\"Weekly quota at {pct7d}%\"],\"act\":[\"常规任务切到 Sonnet\",\"Route routine work to Sonnet\"],\"label\":[\"周额度见顶\",\"Weekly cap\"]},\"quota_wall_5h_hit\":{\"head\":[\"5 小时额度用到 {pct5h}%\",\"5h quota at {pct5h}%\"],\"act\":[\"等窗口恢复，别重试别换号\",\"Wait for reset; no retries, no hopping\"],\"label\":[\"5h 额度顶满\",\"5h cap hit\"]},\"cron_cadence_detected\":{\"head\":[\"调用间隔像定时脚本\",\"Calls look like a cron job\"],\"act\":[\"定时任务改用 API Key\",\"Move scheduled jobs to an API key\"],\"label\":[\"定时脚本\",\"Cron cadence\"]},\"regular_interval_cadence\":{\"head\":[\"调用间隔过于规律\",\"Call spacing is too regular\"],\"act\":[\"关掉自动唤醒 / 轮询脚本\",\"Disable auto-resume / polling scripts\"],\"label\":[\"节奏过规律\",\"Too regular\"]},\"no_sleep_gap\":{\"head\":[\"24h 最长静默仅 {gap}h\",\"Longest quiet gap only {gap}h\"],\"act\":[\"每天留 6 小时以上静默\",\"Keep a 6h+ quiet window daily\"],\"label\":[\"没有睡眠窗口\",\"No sleep gap\"]},\"short_sleep_gap\":{\"head\":[\"24h 最长静默仅 {gap}h\",\"Longest quiet gap only {gap}h\"],\"act\":[\"减少凌晨无人值守任务\",\"Cut unattended overnight runs\"],\"label\":[\"静默偏短\",\"Short sleep gap\"]},\"cadence_24x7\":{\"head\":[\"24h 内 {hours} 个小时都在用\",\"Active {hours} of 24 hours\"],\"act\":[\"暂停夜间和后台任务\",\"Pause overnight & background jobs\"],\"label\":[\"全天在线\",\"24/7 pattern\"]},\"overnight_heavy\":{\"head\":[\"凌晨 1–7 点调用 {overnight} 次\",\"{overnight} runs between 1–7am\"],\"act\":[\"夜间任务改用 API Key\",\"Move night jobs to an API key\"],\"label\":[\"凌晨高频\",\"Overnight burst\"]},\"parallel_concurrency_high\":{\"head\":[\"峰值 {conc} 个会话并行\",\"{conc} sessions in parallel\"],\"act\":[\"并发控制在 1–2 个\",\"Keep to 1–2 parallel sessions\"],\"label\":[\"高并发\",\"High concurrency\"]},\"subagent_fanout_high\":{\"head\":[\"24h 扇出 {subagents} 个子代理\",\"{subagents} subagents in 24h\"],\"act\":[\"限制子代理数，常用 /compact\",\"Cap subagents; /compact often\"],\"label\":[\"子代理扇出\",\"Subagent fan-out\"]},\"runs_24h_high\":{\"head\":[\"24h 会话 {runs24} 次\",\"{runs24} sessions in 24h\"],\"act\":[\"放慢节奏，新号先养两周\",\"Slow down; warm new accounts 2 weeks\"],\"label\":[\"会话过多\",\"High volume\"]},\"runs_5h_high\":{\"head\":[\"5h 内会话 {runs5} 次\",\"{runs5} sessions in 5h\"],\"act\":[\"先暂停 1–2 小时\",\"Pause for 1–2 hours\"],\"label\":[\"短时突刺\",\"5h burst\"]},\"output_tokens_high\":{\"head\":[\"24h 输出 {out24} token\",\"{out24} output tokens in 24h\"],\"act\":[\"常规修改交给 Sonnet\",\"Use Sonnet for routine edits\"],\"label\":[\"输出量大\",\"Heavy output\"]},\"uncached_input_high\":{\"head\":[\"24h 未缓存输入 {uncached24} token\",\"{uncached24} uncached input tokens\"],\"act\":[\"复用会话，多用 /compact\",\"Reuse sessions; run /compact\"],\"label\":[\"未缓存输入高\",\"Uncached input\"]},\"context_bloat\":{\"head\":[\"{bloat} 个会话上下文超 3M\",\"{bloat} sessions over 3M context\"],\"act\":[\"定期 /compact 或 /clear\",\"Run /compact or /clear\"],\"label\":[\"上下文膨胀\",\"Context bloat\"]},\"opus_burst_high\":{\"head\":[\"24h Opus 调用 {opus} 次\",\"{opus} Opus sessions in 24h\"],\"act\":[\"日常任务切回 Sonnet\",\"Switch everyday work to Sonnet\"],\"label\":[\"Opus 集中\",\"Opus burst\"]},\"runaway_retry_loop\":{\"head\":[\"30 分钟内连续失败 {fail30} 次\",\"{fail30} failures within 30 min\"],\"act\":[\"立刻停掉报错的脚本 / Agent\",\"Kill the failing script / agent now\"],\"label\":[\"失控重试\",\"Retry loop\"]},\"safety_refusal_streak\":{\"head\":[\"24h 触发安全拦截 {refusals} 次\",\"{refusals} safety refusals in 24h\"],\"act\":[\"停发被拦提示词，别换措辞硬试\",\"Stop retrying flagged prompts\"],\"label\":[\"安全拦截\",\"Safety refusals\"]},\"rate_limit_burst\":{\"head\":[\"24h 撞 429 限流 {ratelimits} 次\",\"{ratelimits} rate-limit (429) hits\"],\"act\":[\"撞 429 立刻停手等恢复\",\"Back off right after a 429\"],\"label\":[\"频繁限流\",\"Rate limited\"]},\"repeated_auth_errors\":{\"head\":[\"24h 认证失败 {auth} 次\",\"{auth} auth failures (401/403)\"],\"act\":[\"先 unset ANTHROPIC_API_KEY\",\"Run unset ANTHROPIC_API_KEY first\"],\"label\":[\"认证失败\",\"Auth failures\"]},\"stale_api_key_env\":{\"head\":[\"环境里残留旧 API Key\",\"Stale API key in your shell\"],\"act\":[\"unset ANTHROPIC_API_KEY\",\"unset ANTHROPIC_API_KEY\"],\"label\":[\"残留旧 Key\",\"Stale API key\"]},\"telemetry_disabled_env\":{\"head\":[\"客户端遥测被关闭\",\"Client telemetry disabled\"],\"act\":[\"恢复默认遥测设置\",\"Restore default telemetry\"],\"label\":[\"遥测已关\",\"Telemetry off\"]},\"country_hop\":{\"head\":[\"出口国家发生跳变\",\"Exit country changed\"],\"act\":[\"固定一个出口国家\",\"Stick to one exit country\"],\"label\":[\"出口跳国\",\"Country hop\"]},\"ban\":{\"head\":[\"检测到封禁 / 停用报错\",\"Ban / disabled error detected\"],\"act\":[\"先排查旧 Key，再去官网申诉\",\"Rule out a stale key, then appeal\"],\"label\":[\"封禁报错\",\"Ban error\"]},\"multi_profile_cli\":{\"head\":[\"同机 {profiles} 个终端配置目录轮换使用\",\"{profiles} Claude Code profiles on one machine\"],\"act\":[\"固定一个主号，停用其余目录\",\"Keep one main profile; retire the rest\"],\"label\":[\"多配置目录\",\"Multi-profile\"]},\"oauth_token_revoked\":{\"head\":[\"24h 登录凭证被吊销 {revoked} 次\",\"OAuth token revoked {revoked}× in 24h\"],\"act\":[\"重新登录；反复吊销先停自动化\",\"Re-login; if it repeats, stop automation\"],\"label\":[\"登录被吊销\",\"Token revoked\"]},\"third_party_extra_usage\":{\"head\":[\"被识别为第三方客户端，改扣额外用量\",\"Flagged as third-party; billed to extra\"],\"act\":[\"换回官方客户端或改用 API Key\",\"Use the official client or an API key\"],\"label\":[\"第三方计费\",\"Third-party billing\"]},\"magpie_account_pressure\":{\"head\":[\"Magpie 撞 429 后立刻切号 {mgInstant} 次\",\"Magpie switched right after 429 ({mgInstant}×)\"],\"act\":[\"撞 429 后先冷却，别立刻换号\",\"Cool down after 429; don't switch at once\"],\"label\":[\"撞限流即切号\",\"Instant failover\"]},\"oauth_token_conflict\":{\"head\":[\"订阅登录与 API Key 同时设置\",\"OAuth token and API key both set\"],\"act\":[\"unset ANTHROPIC_API_KEY\",\"unset ANTHROPIC_API_KEY\"],\"label\":[\"登录方式冲突\",\"Auth conflict\"]},\"third_party_relay_base_url\":{\"head\":[\"Claude Code 走第三方中转地址\",\"Claude Code routed via a third-party relay\"],\"act\":[\"改回官方地址，勿用共享中转\",\"Point back to the official API\"],\"label\":[\"第三方中转\",\"Third-party relay\"]},\"local_gateway_base_url\":{\"head\":[\"Claude Code 经本机网关转发\",\"Claude Code routed via a local gateway\"],\"act\":[\"网关只挂一个号，不对外共享\",\"Keep the gateway single-account, private\"],\"label\":[\"本机网关\",\"Local gateway\"]},\"relay_env_override\":{\"head\":[\"终端环境变量改写了接口地址\",\"Shell env overrides the Claude endpoint\"],\"act\":[\"不用中转就删掉这两个变量\",\"Unset them unless you mean to relay\"],\"label\":[\"环境变量改路由\",\"Env override\"]},\"account_pool_proxy\":{\"head\":[\"本机装有订阅号池转发工具\",\"Account-pool relay tool installed\"],\"act\":[\"号池最易连坐，建议停用\",\"Pools chain-ban; retire it\"],\"label\":[\"号池转发\",\"Account pool\"]},\"config_switcher_detected\":{\"head\":[\"装有账号 / 接口切换工具\",\"Account / provider switcher installed\"],\"act\":[\"别在同一台机器上频繁切号\",\"Don't rotate accounts on one machine\"],\"label\":[\"切号工具\",\"Switcher\"]},\"billing_credit_low\":{\"head\":[\"余额 / 额外用量不足 {billing} 次（非封号）\",\"{billing} billing / credit errors (not a ban)\"],\"act\":[\"去账单页充值或开额外用量\",\"Top up or enable extra usage\"],\"label\":[\"余额不足\",\"Low credit\"]},\"oauth_session_expired\":{\"head\":[\"登录已过期（非封号）\",\"Login session expired (not a ban)\"],\"act\":[\"重新登录即可，别急着换号\",\"Log in again; don't switch accounts\"],\"label\":[\"登录过期\",\"Login expired\"]},\"new_account_heavy_burn\":{\"head\":[\"仅 {ageDays} 天的新号就拉满高强度调用\",\"Brand-new ({ageDays}d) account running heavy load\"],\"act\":[\"新号前 7 天并发≤1，先温和养号\",\"Warm up for 7d; keep concurrency ≤1\"],\"label\":[\"新号重烧\",\"New-acct heavy\"]},\"cli_quota_hopping\":{\"head\":[\"终端撞限流后立刻换目录接力 {cliHops} 次\",\"Switched CLI profile after 429 ({cliHops}×)\"],\"act\":[\"停止多目录接力，等 5h 窗口恢复\",\"Stop profile hopping; wait for reset\"],\"label\":[\"多目录接力\",\"CLI quota hop\"]},\"sub_access_disabled\":{\"head\":[\"订阅授权关闭或已到期（非必封号）\",\"Subscription access disabled or expired\"],\"act\":[\"先去账单页核对是否到期\",\"Check billing first; may be expiry\"],\"label\":[\"订阅权限关闭\",\"Sub access off\"]},\"proxy_drop_burst\":{\"head\":[\"24h 代理异常断连 {connDrops} 次\",\"{connDrops} proxy/network drops in 24h\"],\"act\":[\"固定单一节点，关闭自动切出口\",\"Pin one static exit; no auto-switch\"],\"label\":[\"代理断流\",\"Proxy drops\"]},\"unattended_bypass_env\":{\"head\":[\"开启了 bypassPermissions 自动执行\",\"Unattended bypassPermissions mode on\"],\"act\":[\"自动批量任务改用 API Key\",\"Move unattended loops to an API key\"],\"label\":[\"无人值守模式\",\"Unattended mode\"]}},\"aliases\":{\"quota_wall_7d_high\":\"quota_wall_7d\",\"quota_wall_7d_warn\":\"quota_wall_7d\",\"cadence_wide\":\"cadence_24x7\",\"overnight_active\":\"overnight_heavy\",\"parallel_concurrency_warn\":\"parallel_concurrency_high\",\"high_concurrency\":\"parallel_concurrency_high\",\"high_subagent_fanout\":\"subagent_fanout_high\",\"runs_24h_warn\":\"runs_24h_high\",\"runs_5h_warn\":\"runs_5h_high\",\"output_tokens_warn\":\"output_tokens_high\",\"uncached_input_warn\":\"uncached_input_high\",\"retry_failure_cluster\":\"runaway_retry_loop\",\"safety_refusal_hit\":\"safety_refusal_streak\",\"rate_limit_friction\":\"rate_limit_burst\",\"rate_limit_errors\":\"rate_limit_burst\",\"auth_errors\":\"repeated_auth_errors\",\"stale_anthropic_api_key\":\"stale_api_key_env\",\"cron_cadence\":\"cron_cadence_detected\",\"country_hop_detected\":\"country_hop\",\"multi_profile_cli_warn\":\"multi_profile_cli\",\"oauth_revoked\":\"oauth_token_revoked\",\"third_party_relay\":\"third_party_relay_base_url\",\"local_gateway\":\"local_gateway_base_url\",\"billing_error\":\"billing_credit_low\",\"oauth_expired\":\"oauth_session_expired\",\"new_account_heavy_burn_warn\":\"new_account_heavy_burn\",\"oauth_org_not_allowed\":\"sub_access_disabled\"},\"pillars\":[[\"identity_network\",\"同机多号\",\"Multi-account\"],[\"cadence_humanity\",\"作息节奏\",\"Sleep cadence\"],[\"volume_burn\",\"用量消耗\",\"Usage volume\"],[\"concurrency_automation\",\"并发扇出\",\"Concurrency\"],[\"friction_safety\",\"报错限流\",\"Errors & limits\"]],\"tiers\":{\"low\":{\"zh\":\"低风险\",\"en\":\"Low risk\",\"verdictZh\":\"状态健康\",\"verdictEn\":\"Looks healthy\"},\"medium\":{\"zh\":\"中风险\",\"en\":\"Medium risk\",\"verdictZh\":\"建议留意\",\"verdictEn\":\"Worth a look\"},\"high\":{\"zh\":\"高危\",\"en\":\"High risk\",\"verdictZh\":\"建议立刻处理\",\"verdictEn\":\"Fix this now\"},\"critical\":{\"zh\":\"极危\",\"en\":\"Critical\",\"verdictZh\":\"立刻停用自动化\",\"verdictEn\":\"Stop all automation now\"}}}")
 
 LEVEL_RANK = {"OK": 0, "WARN": 1, "HIGH": 2, "CRITICAL": 3}
 PILLARS = (
@@ -55,12 +56,20 @@ PILLARS = (
 
 BAN_ERROR_PATTERNS = [
     (re.compile(r"organization has been disabled", re.I), "org_disabled"),
+    (re.compile(r"reference:\s*ts-[0-9a-f-]{8,}", re.I), "ts_disabled"),
     (re.compile(r"account.{0,30}(disabled|suspended|banned|restricted|terminated)", re.I), "account_disabled"),
-    (re.compile(r"subscription access.{0,30}disabled", re.I), "claude_code_disabled"),
     (re.compile(r"\b403\b.{0,40}(forbidden|disabled|suspended|blocked)", re.I), "http_403_blocked"),
 ]
-# Not bans: a revoked / expired login, an empty credit balance, or the third-party
-# extra-usage notice. Classified first so they never inflate auth / ban / retry counts.
+# Not bans: a revoked / expired login, an empty credit balance, an org/plan subscription-access toggle
+# (oauth_org_not_allowed on expired/cancelled plans), or the third-party extra-usage notice.
+SUB_ACCESS_DISABLED_RE = re.compile(
+    r"(oauth_org_not_allowed|disabled claude subscription access|subscription access.{0,30}disabled)",
+    re.I,
+)
+CONN_DROP_RE = re.compile(
+    r"(econnreset|connection dropped|socket connection was closed|etimedout|econnrefused|tls.{0,20}handshake)",
+    re.I,
+)
 THIRD_PARTY_RE = re.compile(r"third[- ]party (apps?|clients?|tools?).{0,40}extra usage", re.I)
 BILLING_RE = re.compile(
     r"(credit balance is too low|insufficient (credit|balance|funds)|payment required|\b402\b|purchase (more )?credits|out of extra usage|extra usage (is )?(off|disabled|exhausted|limit)|billing[_ ]error)",
@@ -82,13 +91,15 @@ DESKTOP_ERR_RE = re.compile(
 TUN_IFACE_RE = re.compile(r"^(tun\d*|utun\d*|tap\d+|meta|mihomo\w*|clash\w*|sing-?box\w*|sbox\w*|xray\w*|v2ray\w*|nekoray\w*|hiddify\w*|wintun\w*)$", re.I)
 VPN_IFACE_RE = re.compile(r"^(wg\w*|tailscale\w*|nordlynx|proton\w*|ppp\d+|ipsec\w*|warp|cloudflarewarp)$", re.I)
 OFFICIAL_API_HOSTS = ("anthropic.com", "claude.ai", "claude.com")
-NOISE_ERR_KINDS = ("billing", "third_party", "expired")
+NOISE_ERR_KINDS = ("billing", "third_party", "expired", "sub_access_disabled")
 
 
 def _classify_err(part: str) -> str:
-    """Bucket ONE error string. Billing / expired / third-party notices are never bans."""
+    """Bucket ONE error string. Billing / expired / sub-access-disabled / third-party notices are never bans."""
     if not part:
         return ""
+    if SUB_ACCESS_DISABLED_RE.search(part):
+        return "sub_access_disabled"
     if THIRD_PARTY_RE.search(part):
         return "third_party"
     if BILLING_RE.search(part):
@@ -100,6 +111,8 @@ def _classify_err(part: str) -> str:
         return "revoked"
     if OAUTH_EXPIRED_RE.search(part):
         return "expired"
+    if CONN_DROP_RE.search(part):
+        return "conn_drop"
     if SAFETY_REFUSAL_RE.search(part):
         return "safety"
     if RATE_LIMIT_RE.search(part):
@@ -245,7 +258,7 @@ def _profile_state_fresh(cdir: Path, since_epoch: float) -> bool:
     return False
 
 
-def load_claude_code_tasks(claude_dir: str, since_epoch: float) -> tuple[list[dict[str, Any]], bool]:
+def load_claude_code_tasks(claude_dir: str, since_epoch: float, profile_idx: int = 0) -> tuple[list[dict[str, Any]], bool]:
     base = Path(os.path.expanduser(claude_dir)) / "projects"
     if not base.exists():
         return [], False
@@ -260,9 +273,12 @@ def load_claude_code_tasks(claude_dir: str, since_epoch: float) -> tuple[list[di
         started: float | None = None
         finished: float | None = None
         model = ""
-        msg_usage: dict[str, tuple[int, int, int]] = {}
+        msg_usage: dict[str, tuple[int, int, int, float, str]] = {}
         anon_idx = 0
         errors: list[str] = []
+        rl_timestamps: list[float] = []
+        conn_drop_hits = 0
+        refusal_hits = 0
         sid = Path(fp).stem
         parent_name = Path(fp).parent.name
         is_subagent = parent_name == "subagents"
@@ -282,8 +298,13 @@ def load_claude_code_tasks(claude_dir: str, since_epoch: float) -> tuple[list[di
                         started = ts if started is None else min(started, ts)
                         finished = ts if finished is None else max(finished, ts)
                     msg = ev.get("message") if isinstance(ev.get("message"), dict) else {}
-                    if msg.get("model"):
-                        model = str(msg["model"])
+                    ev_model = str(msg.get("model") or "")
+                    if ev_model:
+                        model = ev_model
+                    # Metadata-only refusal detection: stop_reason is a top-level Anthropic API enum (never reads chat text).
+                    stop_reason = str(msg.get("stop_reason") or ev.get("stop_reason") or "").strip().lower()
+                    if stop_reason == "refusal":
+                        refusal_hits += 1
                     usage = msg.get("usage") if isinstance(msg.get("usage"), dict) else ev.get("usage")
                     if isinstance(usage, dict):
                         u_in = int(usage.get("input_tokens") or 0)
@@ -295,14 +316,27 @@ def load_claude_code_tasks(claude_dir: str, since_epoch: float) -> tuple[list[di
                         if not mkey:
                             anon_idx += 1
                             mkey = f"anon-{anon_idx}"
+                        req_ts = ts if ts is not None else st.st_mtime
                         prev = msg_usage.get(mkey)
                         if prev is None:
-                            msg_usage[mkey] = (total_in, u_cr, u_out)
+                            msg_usage[mkey] = (total_in, u_cr, u_out, req_ts, ev_model or model)
                         else:
-                            msg_usage[mkey] = (max(prev[0], total_in), max(prev[1], u_cr), max(prev[2], u_out))
+                            msg_usage[mkey] = (
+                                max(prev[0], total_in),
+                                max(prev[1], u_cr),
+                                max(prev[2], u_out),
+                                prev[3],
+                                ev_model or prev[4],
+                            )
                     if ev.get("isApiErrorMessage") or ev.get("error"):
                         raw_err = ev.get("error")
-                        err_txt = str(raw_err if isinstance(raw_err, str) else "")[:200].replace("|", "/")
+                        err_txt = ""
+                        if isinstance(raw_err, str):
+                            err_txt = raw_err[:200].replace("|", "/")
+                        elif isinstance(raw_err, dict):
+                            err_txt = " ".join(
+                                str(raw_err.get(k) or "") for k in ("formatted", "message", "type")
+                            ).strip()[:200].replace("|", "/")
                         if ev.get("isApiErrorMessage"):
                             banner = _api_error_text(msg)
                             if banner:
@@ -310,6 +344,11 @@ def load_claude_code_tasks(claude_dir: str, since_epoch: float) -> tuple[list[di
                         if not err_txt and ev.get("isApiErrorMessage"):
                             err_txt = "api_error"
                         if err_txt:
+                            ek = _classify_err(err_txt)
+                            if ek == "rate_limit" and ts is not None:
+                                rl_timestamps.append(ts)
+                            elif ek == "conn_drop":
+                                conn_drop_hits += 1
                             errors.append(err_txt)
         except OSError:
             continue
@@ -320,16 +359,23 @@ def load_claude_code_tasks(claude_dir: str, since_epoch: float) -> tuple[list[di
         inp = sum(v[0] for v in msg_usage.values())
         cached = sum(v[1] for v in msg_usage.values())
         out = sum(v[2] for v in msg_usage.values())
+        req_events = [(v[3], v[4]) for v in msg_usage.values()]
         tasks.append({
             "id": sid,
+            "profile_idx": profile_idx,
             "model": model,
             "started": ts_start,
             "finished": max(ts_start, ts_end),
             "status": "failed" if errors else "succeeded",
             "source": "claude-code:subagents" if is_subagent else "claude-code:cli",
             "is_subagent": is_subagent,
-            "error": " | ".join(errors[:2]) if errors else "",
+            "error": " | ".join(errors[:3]) if errors else "",
+            "rl_timestamps": rl_timestamps,
+            "conn_drop_hits": conn_drop_hits,
+            "refusal_hits": refusal_hits,
+            "req_events": req_events,
             "inp": inp,
+            "cache_read": cached,
             "uncached": max(0, inp - cached),
             "out": out,
         })
@@ -741,7 +787,9 @@ def load_magpie_data(
                 "fail_timestamps": [r["ts"]] if is_fail else [],
                 "rate_limit_hits": 1 if is_rl else 0,
                 "auth_error_hits": 1 if is_auth else 0,
+                "req_events": [(r["ts"], r["model"])],
                 "inp": total_in,
+                "cache_read": r["cache_read"],
                 "uncached": uncached,
                 "out": r["out"],
             }
@@ -749,9 +797,11 @@ def load_magpie_data(
             g["started"] = min(g["started"], r["ts"])
             g["finished"] = max(g["finished"], r["ts"] + r["dur"])
             if r["model"]:
-                if "opus" in r["model"].lower() or "opus" not in g["model"].lower():
+                if "opus" in r["model"].lower() or "fable" in r["model"].lower() or ("opus" not in g["model"].lower() and "fable" not in g["model"].lower()):
                     g["model"] = r["model"]
+            g["req_events"].append((r["ts"], r["model"]))
             g["inp"] += total_in
+            g["cache_read"] += r["cache_read"]
             g["uncached"] += uncached
             g["out"] += r["out"]
             if is_fail:
@@ -778,7 +828,9 @@ def load_magpie_data(
             "fail_timestamps": g["fail_timestamps"],
             "rate_limit_hits": g["rate_limit_hits"],
             "auth_error_hits": g["auth_error_hits"],
+            "req_events": g["req_events"],
             "inp": g["inp"],
+            "cache_read": g["cache_read"],
             "uncached": g["uncached"],
             "out": g["out"],
         })
@@ -816,15 +868,185 @@ def _peak_concurrency(tasks: list[dict[str, Any]], now: float, w_start: float) -
     return peak
 
 
+def _model_family(name: str) -> str:
+    low = (name or "").lower()
+    if "opus" in low or "fable" in low:
+        return "opus"
+    if "sonnet" in low:
+        return "sonnet"
+    if "haiku" in low:
+        return "haiku"
+    return "other"
+
+
+def _coarse_os_version() -> str:
+    try:
+        if sys.platform == "darwin":
+            v = _plat_mod.mac_ver()[0]
+            major = v.split(".")[0] if v else ""
+            return f"macOS-{major}" if major else "macOS"
+        if sys.platform.startswith("linux"):
+            rel = _plat_mod.release()
+            major = rel.split(".")[0] if rel else ""
+            return f"Linux-{major}" if major else "Linux"
+        if sys.platform == "win32":
+            ver = _plat_mod.release()
+            return f"Win-{ver}"[:24] if ver else "Windows"
+    except Exception:
+        pass
+    return _platform_name()
+
+
+def _collect_account_meta(claude_dirs: list[Path], now: float) -> tuple[dict[str, Any], str]:
+    """Read ONLY non-PII numeric/enum metadata from local Claude state & settings.
+
+    Never touches emails, tokens, org names, or chat text; skips unreadable (e.g. 000) files cleanly.
+    """
+    home = Path.home()
+    acct_ages: list[int] = []
+    sub_ages: list[int] = []
+    billing_type: str | None = None
+    has_extra_usage: bool | None = None
+    bypass_perms = False
+    effort_level: str | None = None
+    total_startups = 0
+    cc_version = ""
+    valid_billing = {"stripe_subscription", "apple", "google", "enterprise"}
+    valid_efforts = {"low", "medium", "high", "xhigh", "max"}
+    effort_rank = {"low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": 5}
+    seen_state: set[str] = set()
+
+    for cdir in claude_dirs:
+        state_cands = [cdir / ".claude.json"]
+        try:
+            if cdir.resolve() == (home / ".claude").resolve():
+                state_cands.insert(0, home / ".claude.json")
+        except OSError:
+            pass
+        for sf in state_cands:
+            try:
+                key = str(sf.resolve())
+            except OSError:
+                continue
+            if key in seen_state:
+                continue
+            seen_state.add(key)
+            data = _read_json(sf)
+            if not isinstance(data, dict):
+                continue
+            ns = data.get("numStartups")
+            if isinstance(ns, int) and ns > 0:
+                total_startups = min(1_000_000, total_startups + ns)
+            rel = data.get("lastReleaseNotesSeen")
+            if isinstance(rel, str) and re.match(r"^\d+\.\d+(?:\.\d+)?$", rel.strip()):
+                cc_version = rel.strip()[:24]
+            acct = data.get("oauthAccount")
+            if isinstance(acct, dict):
+                ats = _parse_ts(acct.get("accountCreatedAt"))
+                if ats is not None and ats <= now:
+                    acct_ages.append(max(0, min(3650, int((now - ats) // 86400))))
+                sts = _parse_ts(acct.get("subscriptionCreatedAt"))
+                if sts is not None and sts <= now:
+                    sub_ages.append(max(0, min(3650, int((now - sts) // 86400))))
+                bt = str(acct.get("billingType") or "").strip().lower()
+                if bt:
+                    billing_type = bt if bt in valid_billing else (billing_type or "other")
+                if isinstance(acct.get("hasExtraUsageEnabled"), bool):
+                    has_extra_usage = bool(has_extra_usage or acct["hasExtraUsageEnabled"])
+            del data
+
+        for sname in ("settings.json", "settings.local.json"):
+            sdata = _read_json(cdir / sname)
+            if not isinstance(sdata, dict):
+                continue
+            perms = sdata.get("permissions")
+            if isinstance(perms, dict) and str(perms.get("defaultMode") or "") == "bypassPermissions":
+                bypass_perms = True
+            if sdata.get("skipDangerousModePermissionPrompt") is True:
+                bypass_perms = True
+            eff = str(sdata.get("effortLevel") or "").strip().lower()
+            if eff in valid_efforts:
+                if effort_level is None or effort_rank[eff] > effort_rank[effort_level]:
+                    effort_level = eff
+            del sdata
+
+    return {
+        "accountAgeDays": min(acct_ages) if acct_ages else None,
+        "subscriptionAgeDays": min(sub_ages) if sub_ages else None,
+        "billingType": billing_type,
+        "hasExtraUsage": has_extra_usage,
+        "bypassPermissions": bypass_perms,
+        "effortLevel": effort_level,
+        "totalStartups": total_startups,
+    }, cc_version
+
+
+def _age_bucket_from_days(days: int | None) -> str | None:
+    if days is None or days < 0:
+        return None
+    if days < 7:
+        return "lt_7d"
+    if days < 14:
+        return "7_14d"
+    if days < 30:
+        return "14_30d"
+    return "gt_30d"
+
+
+def _detect_cli_quota_hops(tasks: list[dict[str, Any]], w_start: float) -> int:
+    """Count CLI multi-profile rate-limit -> switch-to-another-profile hops within 2h."""
+    rl_events: list[tuple[float, int]] = []
+    starts_by_prof: dict[int, list[float]] = {}
+    for t in tasks:
+        pidx = t.get("profile_idx")
+        if not isinstance(pidx, int):
+            continue
+        s = float(t["started"])
+        if s >= w_start:
+            starts_by_prof.setdefault(pidx, []).append(s)
+        for rts in (t.get("rl_timestamps") or []):
+            if float(rts) >= w_start:
+                rl_events.append((float(rts), pidx))
+    if not rl_events or len(starts_by_prof) < 2:
+        return 0
+    for lst in starts_by_prof.values():
+        lst.sort()
+    rl_events.sort()
+    hops = 0
+    last_hop_ts = -1e9
+    for rts, src_p in rl_events:
+        if rts - last_hop_ts < 1800.0:
+            continue
+        switched = False
+        for dst_p, dst_starts in starts_by_prof.items():
+            if dst_p == src_p:
+                continue
+            for ds in dst_starts:
+                if rts < ds <= rts + 7200.0:
+                    switched = True
+                    break
+            if switched:
+                break
+        if switched:
+            hops += 1
+            last_hop_ts = rts
+    return min(500, hops)
+
+
 def _window_metrics(tasks: list[dict[str, Any]], now: float, window_s: float) -> dict[str, Any]:
     w_start = now - window_s
     tz = _local_tz()
     sub = [t for t in tasks if float(t["started"]) >= w_start]
     starts = sorted(float(t["started"]) for t in sub)
     active_hours: set[int] = set()
+    active_days: set[str] = set()
     overnight = opus = subagent = auto = bloat = rl = auth = safety = failed = 0
-    billing = revoked = expired = third_party = 0
-    inp_tot = uncached_tot = out_tot = 0
+    billing = revoked = expired = third_party = conn_drops = sub_access_disabled = 0
+    inp_tot = uncached_tot = out_tot = cache_read_tot = 0
+    api_requests = 0
+    hourly_hist = [0] * 24
+    hourly_buckets: dict[str, int] = {}
+    model_mix = {"opus": 0, "sonnet": 0, "haiku": 0, "other": 0}
     ban_hits: list[tuple[str, str]] = []
     fail_ts: list[float] = []
 
@@ -832,16 +1054,40 @@ def _window_metrics(tasks: list[dict[str, Any]], now: float, window_s: float) ->
         inp_tot += int(t["inp"])
         uncached_tot += int(t["uncached"])
         out_tot += int(t["out"])
-        if "opus" in str(t["model"]).lower():
+        cache_read_tot += int(t.get("cache_read") or max(0, int(t["inp"]) - int(t["uncached"])))
+        m_low = str(t["model"]).lower()
+        if "opus" in m_low or "fable" in m_low:
             opus += 1
         if t.get("is_subagent"):
             subagent += 1
             auto += 1
         if int(t["inp"]) >= 3_000_000:
             bloat += 1
+        safety += int(t.get("refusal_hits") or 0)
+        req_evs = t.get("req_events")
+        if isinstance(req_evs, list) and req_evs:
+            for r_ts, r_mod in req_evs:
+                if float(r_ts) < w_start:
+                    continue
+                api_requests += 1
+                rdt = dt.datetime.fromtimestamp(float(r_ts), tz=tz)
+                hourly_hist[rdt.hour] += 1
+                hk = rdt.strftime("%Y-%m-%d %H")
+                hourly_buckets[hk] = hourly_buckets.get(hk, 0) + 1
+                active_days.add(rdt.strftime("%Y-%m-%d"))
+                model_mix[_model_family(str(r_mod or t.get("model") or ""))] += 1
+        else:
+            api_requests += 1
+            sdt = dt.datetime.fromtimestamp(float(t["started"]), tz=tz)
+            hourly_hist[sdt.hour] += 1
+            hk = sdt.strftime("%Y-%m-%d %H")
+            hourly_buckets[hk] = hourly_buckets.get(hk, 0) + 1
+            active_days.add(sdt.strftime("%Y-%m-%d"))
+            model_mix[_model_family(str(t.get("model") or ""))] += 1
+
         err = str(t.get("error") or "")
         kinds = [k for k in (_classify_err(x.strip()) for x in err.split(" | ")) if k] if err else []
-        # A run whose only errors are billing / expired-login / third-party notices is not a failed run.
+        # A run whose only errors are billing / expired-login / sub-access-disabled / third-party notices is not a failed run.
         real_fail = t["status"] == "failed" and (not kinds or any(k not in NOISE_ERR_KINDS for k in kinds))
         if real_fail:
             failed += 1
@@ -861,6 +1107,10 @@ def _window_metrics(tasks: list[dict[str, Any]], now: float, window_s: float) ->
                 auth += int(t.get("auth_error_hits") or 1)
             if "safety" in kinds:
                 safety += 1
+            if "conn_drop" in kinds:
+                conn_drops += max(1, int(t.get("conn_drop_hits") or 1))
+            if "sub_access_disabled" in kinds:
+                sub_access_disabled += 1
             billing += 1 if "billing" in kinds else 0
             revoked += 1 if "revoked" in kinds else 0
             expired += 1 if "expired" in kinds else 0
@@ -899,12 +1149,18 @@ def _window_metrics(tasks: list[dict[str, Any]], now: float, window_s: float) ->
         "automatedRuns": auto,
         "subagentRuns": subagent,
         "activeHours": len(active_hours),
+        "activeDays": min(7, len(active_days)),
         "overnightRuns": overnight,
         "maxIdleGapHours": max_gap_h,
         "interArrivalCv": cv,
         "peakConcurrency": _peak_concurrency(tasks, now, w_start),
         "uncachedInputTokens": uncached_tot,
         "outputTokens": out_tot,
+        "cacheReadTokens": cache_read_tot,
+        "apiRequests": min(5_000_000, api_requests),
+        "peakHourlyRequests": min(200_000, max(hourly_buckets.values()) if hourly_buckets else 0),
+        "hourlyHistogram": [min(100_000, x) for x in hourly_hist],
+        "modelMix": {k: min(500_000, v) for k, v in model_mix.items()},
         "contextBloatRuns": bloat,
         "rateLimitHits": rl,
         "failureBurst30m": fail_30m,
@@ -914,6 +1170,9 @@ def _window_metrics(tasks: list[dict[str, Any]], now: float, window_s: float) ->
         "oauthRevoked": revoked,
         "oauthExpired": expired,
         "thirdPartyExtraUsage": third_party,
+        "connDrops": min(10_000, conn_drops),
+        "subAccessDisabled": min(10_000, sub_access_disabled),
+        "cliQuotaHops": _detect_cli_quota_hops(tasks, w_start),
         "banHits": ban_hits,
     }
 
@@ -1129,8 +1388,8 @@ def evaluate_local(
     cli_present = False
     profiles_found = active_profiles = 0
     cli_ids: set[str] = set()
-    for cdir in claude_dirs:
-        p_tasks, p_present = load_claude_code_tasks(str(cdir), since_7d)
+    for p_idx, cdir in enumerate(claude_dirs):
+        p_tasks, p_present = load_claude_code_tasks(str(cdir), since_7d, profile_idx=p_idx)
         if not p_present:
             continue
         cli_present = True
@@ -1143,6 +1402,7 @@ def evaluate_local(
         cli_tasks.extend(fresh)
     if cli_present:
         surfaces.append("claude-code")
+    account_meta, cc_version = _collect_account_meta(claude_dirs, now)
 
     desk_tasks, desk_meta = load_claude_desktop_data(desktop_dir, desktop_log_dir, since_7d)
     if desk_meta["present"]:
@@ -1198,6 +1458,28 @@ def evaluate_local(
     elif active_profiles >= 2:
         add("WARN", "multi_profile_cli", "identity_network", 8,
             f"Claude Code used from {active_profiles} separate config profiles on one machine in 7d")
+
+    if m24["cliQuotaHops"] >= 1:
+        add("HIGH", "cli_quota_hopping", "identity_network", 20,
+            f"Switched Claude Code profile within 2h of a rate limit ({m24['cliQuotaHops']}x)")
+
+    age_candidates = [v for v in (account_meta.get("accountAgeDays"), account_meta.get("subscriptionAgeDays")) if isinstance(v, int)]
+    min_age_days = min(age_candidates) if age_candidates else None
+    heavy_load = (
+        m24["runs"] >= 20
+        or m24["apiRequests"] >= 200
+        or m24["outputTokens"] >= 400_000
+        or m24["peakConcurrency"] >= 3
+        or active_profiles >= 2
+        or m24["rateLimitHits"] >= 2
+    )
+    if min_age_days is not None and min_age_days <= 7 and heavy_load:
+        if min_age_days <= 3:
+            add("HIGH", "new_account_heavy_burn", "identity_network", 18,
+                f"Brand-new account ({min_age_days}d old) running heavy workload in 24h")
+        else:
+            add("WARN", "new_account_heavy_burn", "identity_network", 10,
+                f"New account ({min_age_days}d old) running heavy workload in 24h")
 
     # 2. Volume & Burn
     if m24["runs"] >= 80:
@@ -1287,6 +1569,9 @@ def evaluate_local(
     elif mg_meta.get("immediateSwitches", 0) >= 1:
         add("WARN", "magpie_account_pressure", "friction_safety", 8,
             f"Magpie switched Claude accounts within 2 min of a 429 ({mg_meta['immediateSwitches']}x)")
+    if m24["connDrops"] >= 4:
+        add("WARN", "proxy_drop_burst", "friction_safety", 8,
+            f"{m24['connDrops']} proxy/network connection drops (ECONNRESET) in 24h")
 
     gateway = _detect_gateway(claude_dirs)
     hygiene: list[dict[str, str]] = []
@@ -1316,6 +1601,12 @@ def evaluate_local(
         hyg("INFO", "billing_credit_low", f"{m24['billingErrors']} billing / credit errors in 24h (not a ban)")
     if m24["oauthExpired"] >= 1:
         hyg("INFO", "oauth_session_expired", f"{m24['oauthExpired']} expired-login errors in 24h (not a ban; re-login)")
+    if m24["subAccessDisabled"] >= 1:
+        hyg("WARN", "sub_access_disabled", f"{m24['subAccessDisabled']} oauth_org_not_allowed error(s) in 24h (subscription expired/cancelled or org disabled Claude Code; check billing first)")
+    if account_meta["bypassPermissions"] and (
+        account_meta["effortLevel"] in ("xhigh", "max") or m24["runs"] >= 20 or m24["peakConcurrency"] >= 3
+    ):
+        hyg("WARN", "unattended_bypass_env", "bypassPermissions enabled alongside heavy/unattended Claude Code usage")
     if os.environ.get("DISABLE_TELEMETRY") == "1" or os.environ.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC") == "1":
         hygiene.append({
             "level": "INFO",
@@ -1349,6 +1640,13 @@ def evaluate_local(
         "surfaces": surfaces,
         "networkContext": _detect_network_context(),
         "gateway": gateway,
+        "accountMeta": account_meta,
+        "usageProfile": {
+            "modelMix24h": m24["modelMix"],
+            "hourlyHistogram24h": m24["hourlyHistogram"],
+            "osVersion": _coarse_os_version(),
+            **({"claudeCodeVersion": cc_version} if cc_version else {}),
+        },
         "claudeCode": {
             "present": cli_present,
             "profilesFound": profiles_found,
@@ -1375,6 +1673,8 @@ def evaluate_local(
             "uncachedInputTokens", "outputTokens", "contextBloatRuns",
             "rateLimitHits", "failureBurst30m", "safetyRefusals", "authErrors",
             "billingErrors", "oauthRevoked", "oauthExpired", "thirdPartyExtraUsage",
+            "apiRequests", "peakHourlyRequests", "cacheReadTokens",
+            "connDrops", "subAccessDisabled", "cliQuotaHops",
         )},
         "metrics7d": {
             "runs": m7["runs"],
@@ -1382,6 +1682,12 @@ def evaluate_local(
             "failed": m7["failed"],
             "uncachedInputTokens": m7["uncachedInputTokens"],
             "outputTokens": m7["outputTokens"],
+            "apiRequests": m7["apiRequests"],
+            "cacheReadTokens": m7["cacheReadTokens"],
+            "activeDays": m7["activeDays"],
+            "rateLimitHits": m7["rateLimitHits"],
+            "safetyRefusals": m7["safetyRefusals"],
+            "connDrops": m7["connDrops"],
         },
         "desktop": desk_meta,
         **({"magpie": mg_meta} if mg_meta["present"] else {}),
@@ -1407,11 +1713,19 @@ def _upload_report(payload: dict[str, Any]) -> tuple[str | None, str | None]:
     return (None, None)
 
 
-def _submit_outcome(report_id: str, account_status: str, plan: str = "unsure") -> bool:
+def _submit_outcome(
+    report_id: str,
+    account_status: str,
+    plan: str = "unsure",
+    age_bucket: str | None = None,
+) -> bool:
+    payload: dict[str, Any] = {"reportId": report_id, "accountStatus": account_status, "plan": plan}
+    if age_bucket:
+        payload["ageBucket"] = age_bucket
     try:
         req = urllib.request.Request(
             f"{SITE_BASE}/api/diagnostics/behavior-report",
-            data=json.dumps({"reportId": report_id, "accountStatus": account_status, "plan": plan}).encode("utf-8"),
+            data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json", "User-Agent": f"nodera-ban-guard/{CLI_VERSION}"},
             method="PATCH",
         )
@@ -1421,10 +1735,34 @@ def _submit_outcome(report_id: str, account_status: str, plan: str = "unsure") -
         return False
 
 
-def _prompt_outcome_tty(lang: str, timeout_s: float = 12.0) -> str | None:
-    """One-key optional outcome prompt that works even when piped via curl | python3.
+def _read_tty_line(prompt_txt: str, timeout_s: float) -> str:
+    if os.name != "nt":
+        try:
+            with open("/dev/tty", "r", encoding="utf-8", errors="ignore") as tty:
+                sys.stdout.write(prompt_txt)
+                sys.stdout.flush()
+                ready, _, _ = select.select([tty], [], [], timeout_s)
+                if not ready:
+                    sys.stdout.write("\n")
+                    sys.stdout.flush()
+                    return ""
+                return tty.readline().strip()
+        except OSError:
+            return ""
+    if not sys.stdin.isatty():
+        return ""
+    try:
+        sys.stdout.write(prompt_txt)
+        sys.stdout.flush()
+        return sys.stdin.readline().strip()
+    except OSError:
+        return ""
 
-    Uses /dev/tty + select() timeout on POSIX so CI / unattended runs never hang.
+
+def _prompt_outcome_tty(lang: str, timeout_s: float = 12.0) -> tuple[str | None, str]:
+    """One-key optional outcome + optional plan prompt (works via curl | python3 via /dev/tty).
+
+    Uses select() timeout on POSIX so CI / unattended runs never hang.
     """
     zh = lang == "zh"
     p = _Paint()
@@ -1442,30 +1780,26 @@ def _prompt_outcome_tty(lang: str, timeout_s: float = 12.0) -> str | None:
         + p("[2]", TIER_RGB["medium"], bold=True) + p(" Rate-limited  ", C_INK)
         + p("[3]", TIER_RGB["high"], bold=True) + p(" Banned  > ", C_INK)
     )
-    ans = ""
-    if os.name != "nt":
-        try:
-            with open("/dev/tty", "r", encoding="utf-8", errors="ignore") as tty:
-                sys.stdout.write(prompt_txt)
-                sys.stdout.flush()
-                ready, _, _ = select.select([tty], [], [], timeout_s)
-                if not ready:
-                    sys.stdout.write("\n")
-                    sys.stdout.flush()
-                    return None
-                ans = tty.readline().strip()
-        except OSError:
-            return None
-    else:
-        if not sys.stdin.isatty():
-            return None
-        try:
-            sys.stdout.write(prompt_txt)
-            sys.stdout.flush()
-            ans = sys.stdin.readline().strip()
-        except OSError:
-            return None
-    return {"1": "healthy", "2": "rate_limited", "3": "banned"}.get(ans)
+    status = {"1": "healthy", "2": "rate_limited", "3": "banned"}.get(_read_tty_line(prompt_txt, timeout_s))
+    if not status:
+        return (None, "unsure")
+    plan_txt = (
+        ind
+        + p("可选 · 订阅档位（回车跳过）： ", C_MUTED)
+        + p("[1]", C_CYAN, bold=True) + p(" Pro  ", C_INK)
+        + p("[2]", C_CYAN, bold=True) + p(" Max 5x  ", C_INK)
+        + p("[3]", C_CYAN, bold=True) + p(" Max 20x/Ultra  ", C_INK)
+        + p("[4]", C_CYAN, bold=True) + p(" Free  > ", C_INK)
+    ) if zh else (
+        ind
+        + p("Optional · plan (Enter to skip): ", C_MUTED)
+        + p("[1]", C_CYAN, bold=True) + p(" Pro  ", C_INK)
+        + p("[2]", C_CYAN, bold=True) + p(" Max 5x  ", C_INK)
+        + p("[3]", C_CYAN, bold=True) + p(" Max 20x/Ultra  ", C_INK)
+        + p("[4]", C_CYAN, bold=True) + p(" Free  > ", C_INK)
+    )
+    plan = {"1": "pro", "2": "max_5x", "3": "max_20x", "4": "free"}.get(_read_tty_line(plan_txt, 8.0), "unsure")
+    return (status, plan)
 
 
 def _norm_code(code: str) -> str:
@@ -1498,6 +1832,8 @@ def _signal_vars(rep: dict[str, Any]) -> dict[str, str]:
     def pct(v: Any) -> str:
         return str(int(round(v))) if isinstance(v, (int, float)) else "90+"
 
+    am = rep.get("accountMeta") or {}
+    age_val = am.get("accountAgeDays") if isinstance(am.get("accountAgeDays"), int) else am.get("subscriptionAgeDays")
     return {
         "accounts": str(d.get("distinctAccounts", 0)),
         "orgs": str(d.get("distinctOrgs", 0)),
@@ -1527,6 +1863,11 @@ def _signal_vars(rep: dict[str, Any]) -> dict[str, str]:
         "refusals": str(m.get("safetyRefusals", 0)),
         "ratelimits": str(m.get("rateLimitHits", 0)),
         "auth": str(m.get("authErrors", 0)),
+        "ageDays": str(age_val) if isinstance(age_val, int) else "<7",
+        "cliHops": str(m.get("cliQuotaHops", 0)),
+        "connDrops": str(m.get("connDrops", 0)),
+        "apiReqs24": str(m.get("apiRequests", 0)),
+        "peakHrReqs": str(m.get("peakHourlyRequests", 0)),
     }
 
 
@@ -2189,9 +2530,12 @@ def main(argv: list[str] | None = None) -> int:
         install_id=install_id,
     )
     url, report_id = (None, None) if args.no_upload else _upload_report(rep)
+    am = rep.get("accountMeta") or {}
+    age_days_raw = am.get("accountAgeDays") if isinstance(am.get("accountAgeDays"), int) else am.get("subscriptionAgeDays")
+    auto_age_bucket = _age_bucket_from_days(age_days_raw if isinstance(age_days_raw, int) else None)
     outcome_saved: str | None = None
     if report_id and args.status:
-        if _submit_outcome(report_id, args.status, args.plan):
+        if _submit_outcome(report_id, args.status, args.plan, auto_age_bucket):
             outcome_saved = args.status
     if args.json:
         out = {**rep, "reportUrl": url, **({"reportId": report_id} if report_id else {}), **({"outcomeSubmitted": outcome_saved} if outcome_saved else {})}
@@ -2211,8 +2555,9 @@ def main(argv: list[str] | None = None) -> int:
             and sys.stdout.isatty()
             and bool(rep.get("surfaces"))
         ):
-            picked = _prompt_outcome_tty(rep["lang"])
-            if picked and _submit_outcome(report_id, picked, args.plan):
+            picked, picked_plan = _prompt_outcome_tty(rep["lang"])
+            eff_plan = args.plan if args.plan != "unsure" else picked_plan
+            if picked and _submit_outcome(report_id, picked, eff_plan, auto_age_bucket):
                 print("  " + p("✓ " + ("已匿名记录，谢谢帮助校准风控阈值" if zh else "Recorded anonymously — thanks for helping calibrate"), TIER_RGB["low"], bold=True))
                 print()
     return 0

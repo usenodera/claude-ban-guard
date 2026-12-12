@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "claude-ban-guard"
-version = "1.5.0"
+version = "1.6.0"
 description = "零依赖只读 Claude 防封与账号健康自检工具（支持 Claude Desktop / Claude Code 多目录 / Magpie 转发）| Read-only Claude account health & usage hygiene auditor."
 readme = "README.md"
 license = { text = "MIT" }
