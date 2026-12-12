@@ -38,7 +38,7 @@ from typing import Any
 
 SITE_BASE = "https://usenodera.com"
 DEFAULT_LANG = "zh"
-CLI_VERSION = "1.6"
+CLI_VERSION = "1.6.1"
 GUARD_HOME = Path.home() / ".nodera-ban-guard"
 LAUNCH_LABEL = "com.nodera.ban-guard"
 
@@ -528,9 +528,112 @@ def _is_magpie_dir(d: Path) -> bool:
         for marker in ("usage.jsonl", "claude-accounts", "providers.json", "settings.json"):
             if (d / marker).exists():
                 return True
+        if glob.glob(str(d / "usage-*.jsonl")):
+            return True
     except OSError:
         return False
     return False
+
+
+def _expand_magpie_root(root: Path, shallow_scan: bool = False) -> list[Path]:
+    """Resolve a Magpie data dir from root or common Docker/compose layouts (e.g. /config/magpie)."""
+    if _is_magpie_dir(root):
+        return [root]
+    hits: list[Path] = []
+    # Official Magpie Docker image mounts -v <host>:/config and stores files under /config/magpie/.
+    sub_rel = (
+        ("magpie",),
+        ("data",),
+        ("config",),
+        (".config", "magpie"),
+        ("config", "magpie"),
+        ("data", "magpie"),
+        ("magpie-config",),
+        ("magpie-config", "magpie"),
+        ("magpie-data",),
+        ("magpie-data", "magpie"),
+        ("_data",),
+        ("_data", "magpie"),
+    )
+    for parts in sub_rel:
+        cand = root.joinpath(*parts)
+        if _is_magpie_dir(cand):
+            hits.append(cand)
+    if hits or not shallow_scan:
+        return hits
+    try:
+        if root.is_dir():
+            for child in sorted(root.iterdir()):
+                if not child.is_dir() or child.name.startswith("."):
+                    continue
+                if _is_magpie_dir(child):
+                    hits.append(child)
+                elif _is_magpie_dir(child / "magpie"):
+                    hits.append(child / "magpie")
+    except OSError:
+        pass
+    return hits
+
+
+def _discover_docker_magpie_roots() -> list[Path]:
+    """Read-only discovery of Magpie Docker mounts/volumes (never reads env vars or runs docker exec)."""
+    if os.environ.get("CLAUDE_BAN_GUARD_NO_DOCKER"):
+        return []
+    roots: list[Path] = []
+    if sys.platform.startswith("linux"):
+        for pat in (
+            "/var/lib/docker/volumes/*magpie*/_data",
+            "/var/lib/docker/volumes/*magpie*/_data/magpie",
+        ):
+            for match in glob.glob(pat):
+                roots.append(Path(match))
+    docker_bin = shutil.which("docker")
+    if docker_bin:
+        try:
+            ps = subprocess.run(
+                [docker_bin, "ps", "--format", "{{.ID}}\t{{.Image}}\t{{.Names}}"],
+                capture_output=True, text=True, timeout=2, check=False,
+            )
+            cids: list[str] = []
+            if ps.returncode == 0:
+                for line in ps.stdout.splitlines():
+                    parts = line.split("\t")
+                    if len(parts) >= 3 and "magpie" in (parts[1] + " " + parts[2]).lower():
+                        cids.append(parts[0].strip())
+            if cids:
+                insp = subprocess.run(
+                    [docker_bin, "inspect", "--format", "{{json .Mounts}}", *cids[:8]],
+                    capture_output=True, text=True, timeout=2, check=False,
+                )
+                if insp.returncode == 0:
+                    for line in insp.stdout.splitlines():
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:
+                            mounts = json.loads(line)
+                        except ValueError:
+                            continue
+                        if isinstance(mounts, list):
+                            for m in mounts:
+                                src = str((m or {}).get("Source") or "").strip()
+                                if src:
+                                    roots.append(Path(src))
+                # Ephemeral Docker containers without host volume mounts (Linux root read-only overlay2 fallback)
+                if sys.platform.startswith("linux") and hasattr(os, "geteuid") and os.geteuid() == 0:
+                    ov = subprocess.run(
+                        [docker_bin, "inspect", "--format", "{{.GraphDriver.Data.MergedDir}}", *cids[:8]],
+                        capture_output=True, text=True, timeout=2, check=False,
+                    )
+                    if ov.returncode == 0:
+                        for line in ov.stdout.splitlines():
+                            md = line.strip()
+                            if md and os.path.isdir(md):
+                                roots.append(Path(md) / "config" / "magpie")
+                                roots.append(Path(md) / "root" / ".config" / "magpie")
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return roots
 
 
 def _discover_magpie_dirs(magpie_dir: str | None) -> list[Path]:
@@ -538,7 +641,17 @@ def _discover_magpie_dirs(magpie_dir: str | None) -> list[Path]:
         if not magpie_dir.strip():
             return []
         p = Path(os.path.expanduser(magpie_dir))
-        return [p] if _is_magpie_dir(p) else []
+        found_explicit: list[Path] = []
+        seen_explicit: set[str] = set()
+        for hit in _expand_magpie_root(p, shallow_scan=True):
+            try:
+                key = str(hit.resolve())
+            except OSError:
+                key = str(hit)
+            if key not in seen_explicit:
+                seen_explicit.add(key)
+                found_explicit.append(hit)
+        return found_explicit
 
     candidates: list[Path] = []
     xdg = os.environ.get("XDG_CONFIG_HOME") or ""
@@ -560,6 +673,8 @@ def _discover_magpie_dirs(magpie_dir: str | None) -> list[Path]:
             for home_cfg in glob.glob("/home/*/.config/magpie"):
                 candidates.append(Path(home_cfg))
         for srv_dir in (
+            "/config/magpie",
+            "/config",
             "/opt/magpie/data",
             "/opt/magpie",
             "/var/lib/magpie",
@@ -567,21 +682,23 @@ def _discover_magpie_dirs(magpie_dir: str | None) -> list[Path]:
             "/srv/magpie",
             "/data/magpie",
             "/root/magpie/data",
+            "/root/magpie",
         ):
             candidates.append(Path(srv_dir))
+    candidates.extend(_discover_docker_magpie_roots())
 
     found: list[Path] = []
     seen: set[str] = set()
     for c in candidates:
-        try:
-            key = str(c.resolve())
-        except OSError:
-            key = str(c)
-        if key in seen:
-            continue
-        seen.add(key)
-        if _is_magpie_dir(c):
-            found.append(c)
+        for hit in _expand_magpie_root(c, shallow_scan=False):
+            try:
+                key = str(hit.resolve())
+            except OSError:
+                key = str(hit)
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append(hit)
     return found
 
 
@@ -640,7 +757,7 @@ def load_magpie_data(
                         if not line.strip():
                             continue
                         low = line.lower()
-                        if not any(k in low for k in ("claude", "anthropic", "sonnet", "opus", "haiku")):
+                        if not any(k in low for k in ("claude", "anthropic", "sonnet", "opus", "haiku", "fable")):
                             continue
                         try:
                             rec = json.loads(line)
@@ -663,7 +780,7 @@ def load_magpie_data(
                             or "claude.ai" in host
                             or "claude.com" in host
                             or "claude" in model_raw
-                            or (endpoint.startswith("/v1/messages") and any(fam in model_raw for fam in ("sonnet", "opus", "haiku")))
+                            or (endpoint.startswith("/v1/messages") and any(fam in model_raw for fam in ("sonnet", "opus", "haiku", "fable")))
                         )
                         if not is_claude:
                             continue
@@ -2023,7 +2140,7 @@ def _bar(value: int, cells: int = 20) -> tuple[str, str]:
     return filled, empty
 
 
-def _print_report(rep: dict[str, Any], url: str | None) -> None:
+def _print_report(rep: dict[str, Any], url: str | None, magpie_dir: str | None = None) -> None:
     zh = rep["lang"] == "zh"
     p = _Paint()
     term_w = shutil.get_terminal_size((80, 24)).columns
@@ -2087,12 +2204,35 @@ def _print_report(rep: dict[str, Any], url: str | None) -> None:
 
     # Findings: max 3, one headline + one fix each
     findings = _top_findings(rep, zh)
+    if magpie_dir and magpie_dir.strip() and "magpie" not in (rep.get("surfaces") or []):
+        mp = Path(os.path.expanduser(magpie_dir))
+        if not mp.exists():
+            msg = f"指定的 --magpie-dir 不存在：{mp}" if zh else f"Specified --magpie-dir does not exist: {mp}"
+        else:
+            msg = (
+                f"指定的 --magpie-dir ({mp}) 下未找到 usage.jsonl / claude-accounts / settings.json"
+                if zh
+                else f"No usage.jsonl / claude-accounts / settings.json found under --magpie-dir ({mp})"
+            )
+        print(ind + p("! " + msg, TIER_RGB["medium"], bold=True))
+        print(
+            ind
+            + "  "
+            + p(
+                "Docker 部署（ghcr.io/yetone/magpie）数据在挂载卷的 magpie/ 子目录下，先查宿主机路径："
+                if zh
+                else "Magpie Docker (ghcr.io/yetone/magpie) stores data inside <host_mount>/magpie/; find it with:",
+                C_MUTED,
+            )
+        )
+        print(ind + "  " + p("docker inspect <容器名> --format '{{range .Mounts}}{{.Source}} -> {{.Destination}}{{println}}{{end}}'" if zh else "docker inspect <container> --format '{{range .Mounts}}{{.Source}} -> {{.Destination}}{{println}}{{end}}'", C_CYAN))
+        print()
     if no_surface:
         print(ind + p("○ " + ("本机没找到 Claude 使用记录（以下 0 分仅代表无数据，不代表安全）" if zh else "No Claude usage found here (0 means no data, not verified safe)"), TIER_RGB["medium"], bold=True))
         if sys.platform.startswith("linux") and hasattr(os, "geteuid") and os.geteuid() == 0:
-            print(ind + "  " + p("已以 root 自动扫描 /root 与 /home/*；如跑在 Docker 或自建目录请指定路径：" if zh else "Scanned /root and /home/* as root; for Docker or custom paths pass:", C_MUTED))
-        print(ind + "  " + p("Magpie / Docker 服务器：" if zh else "Magpie / Docker server: ", C_MUTED) + p("--magpie-dir <数据目录>" if zh else "--magpie-dir <data dir>", C_CYAN))
-        print(ind + "  " + p("Claude Code 自定义目录：" if zh else "Custom Claude Code dir:  ", C_MUTED) + p("--claude-dir <配置目录>" if zh else "--claude-dir <config dir>", C_CYAN))
+            print(ind + "  " + p("已以 root 自动扫描 /root、/home/* 与 Docker Magpie 挂载卷；如自定义目录请指定：" if zh else "Scanned /root, /home/* & Docker Magpie mounts as root; for custom paths pass:", C_MUTED))
+        print(ind + "  " + p("Magpie Docker 挂载卷：" if zh else "Magpie Docker mount:    ", C_MUTED) + p("--magpie-dir /var/lib/docker/volumes/<卷名>/_data/magpie" if zh else "--magpie-dir /var/lib/docker/volumes/<vol>/_data/magpie", C_CYAN))
+        print(ind + "  " + p("Claude Code 自定义目录：" if zh else "Custom Claude Code dir: ", C_MUTED) + p("--claude-dir <配置目录>" if zh else "--claude-dir <config dir>", C_CYAN))
         if findings:
             print()
     if not findings:
@@ -2541,7 +2681,7 @@ def main(argv: list[str] | None = None) -> int:
         out = {**rep, "reportUrl": url, **({"reportId": report_id} if report_id else {}), **({"outcomeSubmitted": outcome_saved} if outcome_saved else {})}
         print(json.dumps(out, ensure_ascii=False, indent=2))
     else:
-        _print_report(rep, url)
+        _print_report(rep, url, magpie_dir=args.magpie_dir)
         p = _Paint()
         zh = rep["lang"] == "zh"
         if outcome_saved:
