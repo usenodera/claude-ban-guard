@@ -22,6 +22,7 @@ import json
 import math
 import os
 import re
+import select
 import shutil
 import subprocess
 import sys
@@ -36,7 +37,7 @@ from typing import Any
 
 SITE_BASE = "https://usenodera.com"
 DEFAULT_LANG = "zh"
-CLI_VERSION = "1.4"
+CLI_VERSION = "1.5"
 GUARD_HOME = Path.home() / ".nodera-ban-guard"
 LAUNCH_LABEL = "com.nodera.ban-guard"
 
@@ -498,8 +499,10 @@ def _discover_magpie_dirs(magpie_dir: str | None) -> list[Path]:
     if xdg and os.path.isabs(xdg):
         candidates.append(Path(xdg) / "magpie")
     candidates.append(Path.home() / ".config" / "magpie")
-    if sys.platform == "win32" and os.environ.get("APPDATA"):
-        candidates.append(Path(os.environ["APPDATA"]) / "magpie")
+    if sys.platform == "win32":
+        for env_key in ("APPDATA", "LOCALAPPDATA"):
+            if os.environ.get(env_key):
+                candidates.append(Path(os.environ[env_key]) / "magpie")
     exe = shutil.which("magpie")
     if exe:
         try:
@@ -510,7 +513,15 @@ def _discover_magpie_dirs(magpie_dir: str | None) -> list[Path]:
         if hasattr(os, "geteuid") and os.geteuid() == 0:
             for home_cfg in glob.glob("/home/*/.config/magpie"):
                 candidates.append(Path(home_cfg))
-        for srv_dir in ("/opt/magpie/data", "/opt/magpie", "/var/lib/magpie"):
+        for srv_dir in (
+            "/opt/magpie/data",
+            "/opt/magpie",
+            "/var/lib/magpie",
+            "/srv/magpie/data",
+            "/srv/magpie",
+            "/data/magpie",
+            "/root/magpie/data",
+        ):
             candidates.append(Path(srv_dir))
 
     found: list[Path] = []
@@ -564,75 +575,89 @@ def load_magpie_data(
         except OSError:
             pass
 
-        log_path = d / "usage.jsonl"
-        if not log_path.is_file():
-            continue
-        try:
-            with open(log_path, encoding="utf-8", errors="ignore") as f:
-                for line in f:
-                    if not line.strip():
-                        continue
-                    low = line.lower()
-                    if "claude" not in low and "anthropic" not in low:
-                        continue
-                    try:
-                        rec = json.loads(line)
-                    except ValueError:
-                        continue
-                    if not isinstance(rec, dict) or rec.get("rejected") is True:
-                        continue
-                    ts = _parse_ts(rec.get("t"))
-                    if ts is None or ts < since_epoch:
-                        continue
-                    prov = str(rec.get("provider") or "").strip().lower()
-                    host_raw = str(rec.get("host") or "").strip()
-                    host = host_raw.lower()
-                    is_claude = (
-                        "claude" in prov
-                        or "anthropic" in prov
-                        or "anthropic.com" in host
-                        or "claude.ai" in host
-                        or "claude.com" in host
-                    )
-                    if not is_claude:
-                        continue
-                    acct = str(rec.get("providerAccount") or "").strip()
-                    if not acct and " as " in host_raw:
-                        acct = host_raw.split(" as ", 1)[1].strip()
-                    if acct:
-                        usage_accounts.add(acct)
-                    caller = str(rec.get("callerKeyId") or rec.get("callerKeyName") or "").strip()
-                    if caller:
-                        callers.add(caller)
-                    if ts >= since_24h:
-                        calls_24h += 1
-                    status_code = int(rec.get("status") or 0)
-                    err_type = str(rec.get("err_type") or "").strip()
-                    err_msg = str(rec.get("err") or "").strip()
-                    err_str = ""
-                    if status_code >= 400 or err_msg or err_type:
-                        parts = [p for p in (f"returned {status_code}" if status_code >= 400 else "", err_type, err_msg) if p]
-                        err_str = " ".join(parts)[:200]
-                    claude_recs.append({
-                        "ts": ts,
-                        "dur": max(0.1, float(rec.get("ms") or 0) / 1000.0),
-                        "acct": acct,
-                        "caller": caller,
-                        "agent": str(rec.get("agent") or "").strip(),
-                        "model": str(rec.get("served") or rec.get("model") or "").strip(),
-                        "session": str(rec.get("session") or rec.get("native_session") or "").strip(),
-                        "subagent": str(rec.get("subagent") or "").strip(),
-                        "route_id": str(rec.get("route_id") or "").strip(),
-                        "handed_on": bool(rec.get("handed_on")),
-                        "status": status_code,
-                        "err": err_str,
-                        "inp": int(rec.get("in") or 0),
-                        "cache_read": int(rec.get("cache_read") or 0),
-                        "cache_write": int(rec.get("cache_write") or 0),
-                        "out": int(rec.get("out") or 0),
-                    })
-        except OSError:
-            continue
+        log_files: list[Path] = []
+        seen_logs: set[str] = set()
+        for cand in [d / "usage.jsonl"] + [Path(p) for p in sorted(glob.glob(str(d / "usage-*.jsonl")))]:
+            try:
+                if not cand.is_file():
+                    continue
+                lkey = str(cand.resolve())
+            except OSError:
+                continue
+            if lkey not in seen_logs:
+                seen_logs.add(lkey)
+                log_files.append(cand)
+        for log_path in log_files:
+            try:
+                with open(log_path, encoding="utf-8", errors="ignore") as f:
+                    for line in f:
+                        if not line.strip():
+                            continue
+                        low = line.lower()
+                        if not any(k in low for k in ("claude", "anthropic", "sonnet", "opus", "haiku")):
+                            continue
+                        try:
+                            rec = json.loads(line)
+                        except ValueError:
+                            continue
+                        if not isinstance(rec, dict) or rec.get("rejected") is True:
+                            continue
+                        ts = _parse_ts(rec.get("t"))
+                        if ts is None or ts < since_epoch:
+                            continue
+                        prov = str(rec.get("provider") or "").strip().lower()
+                        host_raw = str(rec.get("host") or "").strip()
+                        host = host_raw.lower()
+                        model_raw = " ".join(str(rec.get(k) or "") for k in ("model", "served", "req")).lower()
+                        endpoint = str(rec.get("endpoint") or "").strip().lower()
+                        is_claude = (
+                            "claude" in prov
+                            or "anthropic" in prov
+                            or "anthropic.com" in host
+                            or "claude.ai" in host
+                            or "claude.com" in host
+                            or "claude" in model_raw
+                            or (endpoint.startswith("/v1/messages") and any(fam in model_raw for fam in ("sonnet", "opus", "haiku")))
+                        )
+                        if not is_claude:
+                            continue
+                        acct = str(rec.get("providerAccount") or "").strip()
+                        if not acct and " as " in host_raw:
+                            acct = host_raw.split(" as ", 1)[1].strip()
+                        if acct:
+                            usage_accounts.add(acct)
+                        caller = str(rec.get("callerKeyId") or rec.get("callerKeyName") or "").strip()
+                        if caller:
+                            callers.add(caller)
+                        if ts >= since_24h:
+                            calls_24h += 1
+                        status_code = int(rec.get("status") or 0)
+                        err_type = str(rec.get("err_type") or "").strip()
+                        err_msg = str(rec.get("err") or "").strip()
+                        err_str = ""
+                        if status_code >= 400 or err_msg or err_type:
+                            parts = [p for p in (f"returned {status_code}" if status_code >= 400 else "", err_type, err_msg) if p]
+                            err_str = " ".join(parts)[:200]
+                        claude_recs.append({
+                            "ts": ts,
+                            "dur": max(0.1, float(rec.get("ms") or 0) / 1000.0),
+                            "acct": acct,
+                            "caller": caller,
+                            "agent": str(rec.get("agent") or "").strip(),
+                            "model": str(rec.get("served") or rec.get("model") or "").strip(),
+                            "session": str(rec.get("session") or rec.get("native_session") or "").strip(),
+                            "subagent": str(rec.get("subagent") or "").strip(),
+                            "route_id": str(rec.get("route_id") or "").strip(),
+                            "handed_on": bool(rec.get("handed_on")),
+                            "status": status_code,
+                            "err": err_str,
+                            "inp": int(rec.get("in") or 0),
+                            "cache_read": int(rec.get("cache_read") or 0),
+                            "cache_write": int(rec.get("cache_write") or 0),
+                            "out": int(rec.get("out") or 0),
+                        })
+            except OSError:
+                continue
 
     claude_recs.sort(key=lambda r: r["ts"])
 
@@ -1365,7 +1390,7 @@ def evaluate_local(
     }
 
 
-def _upload_report(payload: dict[str, Any]) -> str | None:
+def _upload_report(payload: dict[str, Any]) -> tuple[str | None, str | None]:
     try:
         req = urllib.request.Request(
             f"{SITE_BASE}/api/diagnostics/behavior-report",
@@ -1376,10 +1401,71 @@ def _upload_report(payload: dict[str, Any]) -> str | None:
         with urllib.request.urlopen(req, timeout=8) as resp:
             if 200 <= resp.status < 300:
                 res = json.loads(resp.read().decode("utf-8"))
-                return str(res.get("url") or "") or None
+                return (str(res.get("url") or "") or None, str(res.get("reportId") or "") or None)
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
-        return None
-    return None
+        return (None, None)
+    return (None, None)
+
+
+def _submit_outcome(report_id: str, account_status: str, plan: str = "unsure") -> bool:
+    try:
+        req = urllib.request.Request(
+            f"{SITE_BASE}/api/diagnostics/behavior-report",
+            data=json.dumps({"reportId": report_id, "accountStatus": account_status, "plan": plan}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "User-Agent": f"nodera-ban-guard/{CLI_VERSION}"},
+            method="PATCH",
+        )
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            return 200 <= resp.status < 300
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return False
+
+
+def _prompt_outcome_tty(lang: str, timeout_s: float = 12.0) -> str | None:
+    """One-key optional outcome prompt that works even when piped via curl | python3.
+
+    Uses /dev/tty + select() timeout on POSIX so CI / unattended runs never hang.
+    """
+    zh = lang == "zh"
+    p = _Paint()
+    ind = "  "
+    prompt_txt = (
+        ind
+        + p("帮社区校准阈值（1 秒，回车跳过）：当前账号状态  ", C_MUTED)
+        + p("[1]", C_CYAN, bold=True) + p(" 正常  ", C_INK)
+        + p("[2]", TIER_RGB["medium"], bold=True) + p(" 被限流  ", C_INK)
+        + p("[3]", TIER_RGB["high"], bold=True) + p(" 已封号  > ", C_INK)
+    ) if zh else (
+        ind
+        + p("Help calibrate (1 key, Enter to skip): account now  ", C_MUTED)
+        + p("[1]", C_CYAN, bold=True) + p(" Healthy  ", C_INK)
+        + p("[2]", TIER_RGB["medium"], bold=True) + p(" Rate-limited  ", C_INK)
+        + p("[3]", TIER_RGB["high"], bold=True) + p(" Banned  > ", C_INK)
+    )
+    ans = ""
+    if os.name != "nt":
+        try:
+            with open("/dev/tty", "r", encoding="utf-8", errors="ignore") as tty:
+                sys.stdout.write(prompt_txt)
+                sys.stdout.flush()
+                ready, _, _ = select.select([tty], [], [], timeout_s)
+                if not ready:
+                    sys.stdout.write("\n")
+                    sys.stdout.flush()
+                    return None
+                ans = tty.readline().strip()
+        except OSError:
+            return None
+    else:
+        if not sys.stdin.isatty():
+            return None
+        try:
+            sys.stdout.write(prompt_txt)
+            sys.stdout.flush()
+            ans = sys.stdin.readline().strip()
+        except OSError:
+            return None
+    return {"1": "healthy", "2": "rate_limited", "3": "banned"}.get(ans)
 
 
 def _norm_code(code: str) -> str:
@@ -1617,14 +1703,22 @@ def _print_report(rep: dict[str, Any], url: str | None) -> None:
     print(ind + p("─" * W, C_TRACK))
     print()
 
-    # Verdict: badge + score + one-line verdict
-    badge = f" {tc['zh'] if zh else tc['en']} "
-    verdict = tc["verdictZh"] if zh else tc["verdictEn"]
-    if p.on:
-        badge_s = p(badge, C_DARK, bold=True, bg=trgb)
+    # Verdict: badge + score + one-line verdict (honest "no data" when nothing was discovered)
+    no_surface = not (rep.get("surfaces") or [])
+    if no_surface and score == 0:
+        badge = " 未检出 " if zh else " NO DATA "
+        verdict = "未找到本机 Claude / Magpie 记录" if zh else "No local Claude / Magpie usage found"
+        nrgb = TIER_RGB["medium"]
+        badge_s = p(badge, C_DARK, bold=True, bg=nrgb) if p.on else f"[{badge.strip()}]"
+        print(ind + badge_s + "  " + p("—", C_MUTED, bold=True) + p("/100", C_MUTED) + "   " + p(verdict, C_INK, bold=True))
     else:
-        badge_s = f"[{badge.strip()}]"
-    print(ind + badge_s + "  " + p(f"{score}", trgb, bold=True) + p("/100", C_MUTED) + "   " + p(verdict, C_INK, bold=True))
+        badge = f" {tc['zh'] if zh else tc['en']} "
+        verdict = tc["verdictZh"] if zh else tc["verdictEn"]
+        if p.on:
+            badge_s = p(badge, C_DARK, bold=True, bg=trgb)
+        else:
+            badge_s = f"[{badge.strip()}]"
+        print(ind + badge_s + "  " + p(f"{score}", trgb, bold=True) + p("/100", C_MUTED) + "   " + p(verdict, C_INK, bold=True))
     print()
 
     # Source breakdown (only when Magpie or several CLI profiles fed the score)
@@ -1652,9 +1746,10 @@ def _print_report(rep: dict[str, Any], url: str | None) -> None:
 
     # Findings: max 3, one headline + one fix each
     findings = _top_findings(rep, zh)
-    no_surface = not (rep.get("surfaces") or [])
     if no_surface:
-        print(ind + p("○ " + ("本机没找到 Claude 使用记录" if zh else "No Claude usage found on this machine"), TIER_RGB["medium"], bold=True))
+        print(ind + p("○ " + ("本机没找到 Claude 使用记录（以下 0 分仅代表无数据，不代表安全）" if zh else "No Claude usage found here (0 means no data, not verified safe)"), TIER_RGB["medium"], bold=True))
+        if sys.platform.startswith("linux") and hasattr(os, "geteuid") and os.geteuid() == 0:
+            print(ind + "  " + p("已以 root 自动扫描 /root 与 /home/*；如跑在 Docker 或自建目录请指定路径：" if zh else "Scanned /root and /home/* as root; for Docker or custom paths pass:", C_MUTED))
         print(ind + "  " + p("Magpie / Docker 服务器：" if zh else "Magpie / Docker server: ", C_MUTED) + p("--magpie-dir <数据目录>" if zh else "--magpie-dir <data dir>", C_CYAN))
         print(ind + "  " + p("Claude Code 自定义目录：" if zh else "Custom Claude Code dir:  ", C_MUTED) + p("--claude-dir <配置目录>" if zh else "--claude-dir <config dir>", C_CYAN))
         if findings:
@@ -1991,7 +2086,7 @@ def run_background_tick(
     # Upload heartbeat ONLY if opted in AND (24h elapsed OR severity escalated)
     url = st.get("last_url")
     if share and (escalated or (now - float(st.get("last_upload_ts") or 0)) >= 86400):
-        new_url = _upload_report(rep)
+        new_url, _ = _upload_report(rep)
         if new_url:
             url = new_url
             st["last_upload_ts"] = now
@@ -2047,6 +2142,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--hook-tick", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--update", action="store_true", help="Refresh ~/.nodera-ban-guard/guard.py to the latest version (keeps config)")
     ap.add_argument("--update-source", default=None, help=argparse.SUPPRESS)
+    ap.add_argument("--status", choices=["healthy", "rate_limited", "banned"], default=None, help="Optionally report current account status to calibrate thresholds")
+    ap.add_argument("--plan", choices=["free", "pro", "max_5x", "max_20x", "team_enterprise", "unsure"], default="unsure", help="Optional Claude plan paired with --status")
+    ap.add_argument("--no-prompt", action="store_true", help="Skip the 1-key terminal calibration prompt")
     ap.add_argument("--json", action="store_true", help="Print JSON output only")
     args = ap.parse_args(argv)
 
@@ -2090,12 +2188,33 @@ def main(argv: list[str] | None = None) -> int:
         telemetry_consent=share,
         install_id=install_id,
     )
-    url = None if args.no_upload else _upload_report(rep)
+    url, report_id = (None, None) if args.no_upload else _upload_report(rep)
+    outcome_saved: str | None = None
+    if report_id and args.status:
+        if _submit_outcome(report_id, args.status, args.plan):
+            outcome_saved = args.status
     if args.json:
-        out = {**rep, "reportUrl": url}
+        out = {**rep, "reportUrl": url, **({"reportId": report_id} if report_id else {}), **({"outcomeSubmitted": outcome_saved} if outcome_saved else {})}
         print(json.dumps(out, ensure_ascii=False, indent=2))
     else:
         _print_report(rep, url)
+        p = _Paint()
+        zh = rep["lang"] == "zh"
+        if outcome_saved:
+            print("  " + p("✓ " + ("已匿名记录账号状态，谢谢帮助校准风控阈值" if zh else "Account status recorded anonymously — thanks"), TIER_RGB["low"], bold=True))
+            print()
+        elif (
+            report_id
+            and not args.no_prompt
+            and not args.install_watch
+            and not args.install_hook
+            and sys.stdout.isatty()
+            and bool(rep.get("surfaces"))
+        ):
+            picked = _prompt_outcome_tty(rep["lang"])
+            if picked and _submit_outcome(report_id, picked, args.plan):
+                print("  " + p("✓ " + ("已匿名记录，谢谢帮助校准风控阈值" if zh else "Recorded anonymously — thanks for helping calibrate"), TIER_RGB["low"], bold=True))
+                print()
     return 0
 
 
